@@ -1,0 +1,67 @@
+# ComfyUI Native Windowed Dense
+
+Sample one full-resolution latent with overlapping diffusion windows. The wrapper blends each window’s denoised prediction in FP32 and returns the original canvas shape and dtype. KSampler controls the schedule, noise and CFG. For flow models, all windows share the same `x_t` and sigma, so blending `x_t − sigma × v` gives the same result as blending velocities, up to FP32 rounding.
+
+在同一张高分辨率潜空间画布上分窗采样，以 FP32 加权合并每个窗口的去噪预测。采样步数、噪声和 CFG 仍由 KSampler 管理。支持 BCHW 图像和 BCTHW 视频，仅切分高、宽两个维度；内置多系列模型支持（FLUX.2-Klein 9B、FLUX 3、Qwen-Image 2.1 / 1.x、Krea2、FLUX.1、SD3/3.5、SDXL/SD1.5、Wan 等）。
+
+## Installation · 安装
+
+Clone directly into `ComfyUI/custom_nodes/` and restart ComfyUI. No extra pip dependencies are required beyond ComfyUI’s own PyTorch and Python stdlib. 直接克隆到 `ComfyUI/custom_nodes/` 目录并重启 ComfyUI 即可，无需安装任何额外依赖。
+
+```sh
+cd /path/to/ComfyUI/custom_nodes
+git clone https://github.com/entropyMin/ComfyUI-NativeWindowedDense.git
+```
+
+The installed path should end in `ComfyUI/custom_nodes/ComfyUI-NativeWindowedDense/__init__.py`.
+
+## Example Workflows · 示例工作流
+
+Ready-to-import 24 GB VRAM tested 4K (`4096×4096`) workflows (using `VAEEncodeTiled` / `VAEDecodeTiled`):
+
+- **FLUX.2-Klein 9B Base (FP8)**: [`examples/flux2_klein_9b_base_windowed_edit.json`](examples/flux2_klein_9b_base_windowed_edit.json) (peak ~8.42 GB VRAM on NVIDIA L4)
+- **Qwen-Image 2.1 Turbo (BF16)**: [`examples/qwen_image_2_1_turbo_bf16_windowed_edit.json`](examples/qwen_image_2_1_turbo_bf16_windowed_edit.json) (peak ~20.94 GB VRAM on NVIDIA L4 with `per_window_vlm=true`)
+
+## Workflow · 接线
+
+1. Connect the loader’s **MODEL → Native Windowed Dense Patcher → KSampler.model**. Connect the usual positive and negative conditioning to KSampler. 加载器的 MODEL 经补丁节点接入采样器，正负条件照常连接。
+2. For Krea2 and Qwen edits, connect the source **IMAGE**, matching **CLIP**, and enter the edit instruction in **positive_prompt** on the patcher. Each distinct crop/prompt is encoded once (pre-warmed in one pass per uncached step to avoid CLIP/DiT ping-pong offloading on 24 GB GPUs) and cached on CPU. 单窗口也会使用局部视觉条件；在 Qwen-Image 2.1 4K 24 GB 显存下，`TextEncodeQwenImage21` 可保持 `resolution=1024` 且不接 `vae`，再用 `VAEEncodeTiled` + `ReferenceLatent` 传入原生 4K 潜变量。
+3. Optionally wire a VAE-encoded **LATENT** to **reference_latent**. Incoming ComfyUI `ref_latents` / `reference_latents` (and `Flux3` pre-encoded `ref_states`) are automatically sliced per tile; same-aspect references are resized once and sliced, references with over 2% aspect mismatch stay global, and FLUX.2 / FLUX 3 packed `2×2` references are resized in unpacked space. 可额外接入 VAE 编码的参考潜变量；宽高比差异超过 2% 时，各窗口共享完整参考。
+4. Connect **Native Windowed Dense Grid Info.summary** to a text preview to inspect window coordinates, tile counts, coverage, and minimum weight sum before sampling.
+5. For 4K+ canvases on 24 GB GPUs, use ComfyUI’s built-in **`VAEEncodeTiled`** and **`VAEDecodeTiled`** (`tile_size=512, overlap=64`).
+
+| Preset · 模型 | Latent geometry · 空间格式 | Conditioning · 条件连接 |
+| --- | --- | --- |
+| `flux2_klein_9b`, `flux3_klein` | FLUX.2 Klein 9B / FLUX 3 Image Klein, BCHW, 128ch, 16×, packed 2×2 | Sampler text + optional latent reference · 文本条件及可选潜变量参考 |
+| `flux1` | FLUX.1 Dev/Schnell/Kontext, Chroma, Z-Image, HiDream 16ch, BCHW, 8× | Sampler text · 使用采样器文本条件 |
+| `krea2` | BCTHW, 16ch, T=1, 8× | IMAGE + CLIP, registered Krea2 grounded encoder with 1024 px grounding · 按窗口视觉定位 |
+| `qwen_image_2_1` | Qwen-Image 2.1 / Edit, 4D or 5D, 64ch/16× or 16ch/8× | IMAGE + CLIP, native Qwen 2.1 `keep_vision`/`image_slots` · 禁用前缀缓存，避免跨窗口复用冲突 |
+| `qwen_image_1x` | Qwen-Image / Edit / Plus, BCTHW, 16ch, 8× | IMAGE + CLIP, Qwen Edit Plus or Edit · 逐窗图像编辑条件 |
+| `sd3`, `sdxl_sd15` | SD3/3.5/AuraFlow 16ch, SDXL/SD1.5/2.x 4ch, BCHW, 8× | Sampler text · 使用原有正负条件 |
+| `wan_5d` | Wan2.1/2.2, BCTHW, 16/48ch, 8×/16× | Sampler conditioning, all frames per tile · 保留每个窗口的完整时间维度 |
+| `auto`, `generic` | Model metadata and runtime latent · 读取模型压缩率及实际张量 | Auto detects the family. Generic uses crop conditioning when enabled and IMAGE + CLIP are connected · 通用模式可显式接入视觉编码 |
+
+## Parameters · 参数
+
+| Inputs | Behavior · 说明 |
+| --- | --- |
+| `window_px=1536`, `window_height_px=0` | Width in pixels (multiple of patch alignment). Height 0 uses `window_px` (square window). 设置非零高度可使用矩形窗口。 |
+| `min_overlap_px=64`, `shift_odd_steps=False` | Overlap is a minimum on the evenly spaced grid. Enable `shift_odd_steps` to center odd-step windows on even-step seams. 奇数步错位默认关闭；窗宽、窗高及重叠须对齐补丁且重叠小于窗宽/高。 |
+| `weight_mode="cosine"`, `edge_eps=0.0` | Cosine/tent taper interior edges while keeping canvas outer borders at 1.0. Gaussian uses a normalized bell with a positive floor. Uniform averages all predictions equally. |
+| `per_window_vlm=True`, `per_window_vlm_uncond=False` | Default True: enables per-tile crop VLM encoding when IMAGE and CLIP are wired on Krea2/Qwen/generic; automatically bypassed on pure-text models. |
+| `vlm_encoder_mode="auto"`, `vlm_max_side_px=1024`, `vlm_cache_device="cpu"` | Tries registered family encoder (Krea2/Qwen1.x) or native `clip.tokenize` (`keep_vision` on Qwen 2.1), resizes crops down to `vlm_max_side_px`, and caches on CPU/GPU. |
+| `latent_stride_px=0`, `patch_align_px=0` | 0 uses auto-detection from `latent_format` / `diffusion_model`. |
+| `rope_patch="disable"` | Disabled by default (Pure-HR local-window RoPE). Set `auto` or `enable` for global canvas RoPE offsets (`rope_options` / `tile_rope`). |
+| `tile_batch_size=1`, `enabled=True` | Group compatible windows to trade memory for fewer calls. Disable patcher to pass straight through. |
+
+## Tests · CPU 单元测试
+
+Run self-contained CPU unit tests without any GPU or external repository dependencies:
+
+```sh
+python -m unittest discover -s tests -v
+```
+
+## Acknowledgment · 致谢
+
+This independent implementation credits DazzleNodes/Dazzle-ComfyUI-TiledDiffusion for ComfyUI DiT compatibility insights on packed-latent unpack/repack, the `qwen_image21_cache` guard, `latent_format` compression introspection, optional global RoPE settings and ControlNet hint slicing. 感谢该项目总结的 ComfyUI DiT 兼容经验：[DazzleNodes/Dazzle-ComfyUI-TiledDiffusion](https://github.com/DazzleNodes/Dazzle-ComfyUI-TiledDiffusion)

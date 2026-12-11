@@ -1,0 +1,15 @@
+[project]
+name = "comfyui-native-windowed-dense"
+version = "0.1.0"
+description = "Pure-HR overlapping spatial windows for ComfyUI diffusion models"
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.10"
+dependencies = []
+
+[project.urls]
+Repository = "https://github.com/entropyMin/ComfyUI-NativeWindowedDense"
+
+[tool.comfy]
+PublisherId = "entropymin"
+DisplayName = "Native Windowed Dense"
