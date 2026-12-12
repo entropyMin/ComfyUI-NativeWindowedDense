@@ -21,6 +21,7 @@ Ready-to-import 24 GB VRAM tested 4K (`4096×4096`) workflows (using `VAEEncodeT
 
 - **FLUX.2-Klein 9B Base (FP8)**: [`examples/flux2_klein_9b_base_windowed_edit.json`](examples/flux2_klein_9b_base_windowed_edit.json) (peak ~8.42 GB VRAM on NVIDIA L4)
 - **Qwen-Image 2.1 Turbo (BF16)**: [`examples/qwen_image_2_1_turbo_bf16_windowed_edit.json`](examples/qwen_image_2_1_turbo_bf16_windowed_edit.json) (peak ~20.94 GB VRAM on NVIDIA L4 with `per_window_vlm=true`)
+- **Qwen-Image-Edit-2511 (`qwen_image_1x`)**: [`examples/qwen_image_edit_2511_windowed_edit.json`](examples/qwen_image_edit_2511_windowed_edit.json) (uses `TextEncodeQwenImageEditPlus` + `ReferenceLatent` + `ModelSamplingAuraFlow 3.1` + `CFGNorm 1.0`)
 
 ## Workflow · 接线
 

@@ -156,6 +156,7 @@ class GridTests(unittest.TestCase):
         for fname, expected_preset in (
             ("flux2_klein_9b_base_windowed_edit.json", "flux2_klein_9b"),
             ("qwen_image_2_1_turbo_bf16_windowed_edit.json", "qwen_image_2_1"),
+            ("qwen_image_edit_2511_windowed_edit.json", "qwen_image_1x"),
         ):
             with self.subTest(workflow=fname):
                 data = json.loads((PLUGIN / "examples" / fname).read_text(encoding="utf-8"))
