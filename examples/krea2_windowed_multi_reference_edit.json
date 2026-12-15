@@ -100,12 +100,12 @@
           "slot_index": 0
         }
       ],
-      "title": "LoraLoaderModelOnly (Krea2 Style Reference)",
+      "title": "LoraLoaderModelOnly (Krea2 General Edit V2)",
       "properties": {
         "Node name for S&R": "LoraLoaderModelOnly"
       },
       "widgets_values": [
-        "krea2_style_reference.safetensors",
+        "krea2_general_edit_v2.safetensors",
         1.0
       ]
     },
@@ -327,7 +327,7 @@
         "Node name for S&R": "FluxKontextMultiReferenceLatentMethod"
       },
       "widgets_values": [
-        "index_timestep_zero"
+        "index"
       ]
     },
     {

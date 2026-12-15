@@ -208,8 +208,8 @@ class PerWindowVLMEncoder:
             for name in names:
                 if name in registry:
                     return mode, registry[name]
-            # Official Krea2 style-reference templates encode image conditions with the
-            # Qwen Image Edit Plus node; use it when the custom grounded encoder is absent.
+            # Stock Krea2 image-conditioning templates encode with TextEncodeQwenImageEditPlus;
+            # use it when the custom Krea2EditGroundedEncode node pack is absent.
             if automatic and mode == "krea2_grounded":
                 for name in ("TextEncodeQwenImageEditPlus", "TextEncodeQwenImageEdit"):
                     if name in registry:

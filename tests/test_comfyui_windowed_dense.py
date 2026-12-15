@@ -287,9 +287,12 @@ class GridTests(unittest.TestCase):
                     if fname.startswith("krea2_"):
                         lora, = [n for n in data["nodes"] if n["type"] == "LoraLoaderModelOnly"]
                         self.assertEqual(lora["widgets_values"],
-                                         ["krea2_style_reference.safetensors", 1.0])
+                                         ["krea2_general_edit_v2.safetensors", 1.0])
                         flux_sampling, = [n for n in data["nodes"] if n["type"] == "ModelSamplingFlux"]
                         self.assertEqual(flux_sampling["widgets_values"], [1.15, 0.5, 1024, 1024])
+                        method, = [n for n in data["nodes"]
+                                   if n["type"] == "FluxKontextMultiReferenceLatentMethod"]
+                        self.assertEqual(method["widgets_values"], ["index"])
                     if fname.startswith("wan_5d_"):
                         shift, = [n for n in data["nodes"] if n["type"] == "ModelSamplingSD3"]
                         self.assertEqual(shift["widgets_values"], [8.0])
