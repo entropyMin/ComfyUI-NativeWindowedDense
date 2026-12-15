@@ -194,7 +194,7 @@ class SpatialConditionSlicer:
                 decision = reference_decision(shape, canvas_hw, self.ref_window)
             if not decision[0]:
                 self._keep_global(ref, canvas_hw, decision[1])
-                return ref
+                return ref.to(x) if id(ref) in wired else ref
             result = self._reference(ref, canvas_hw, backbone)
             if id(ref) in wired:
                 result = result.to(x)

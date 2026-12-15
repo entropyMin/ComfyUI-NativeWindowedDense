@@ -1373,6 +1373,22 @@ class WrapperContractTests(unittest.TestCase):
         self.assertIn("Reference 2048 × 2048 px → kept whole in every window", summary)
         self.assertEqual((even, odd), GridInfo().inspect_grid(4096, 4096, backbone_preset="flux2")[1:])
 
+    def test_wired_global_ref_latent_matches_canvas_dtype_and_device(self):
+        small_ref = torch.full((1, 16, 1, 2, 4), 5.0, dtype=torch.float32)
+        run = patch_model(model("Krea2", 16, 8), window_px=32, min_overlap_px=0,
+                          ref_latent={"samples": small_ref}, ref_window="auto")
+        x = torch.zeros(1, 16, 1, 4, 8, dtype=torch.bfloat16)
+
+        def forward(z, t, ref_latents, **kw):
+            self.assertEqual(len(ref_latents), 1)
+            ref = ref_latents[0]
+            self.assertEqual(ref.dtype, x.dtype)
+            self.assertEqual(ref.device, x.device)
+            self.assertEqual(tuple(ref.shape), (1, 16, 1, 2, 4))
+            return z
+
+        self.assertTrue(torch.equal(run(forward, args(x)), x))
+
 
 if __name__ == "__main__":
     unittest.main()
