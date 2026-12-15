@@ -1,6 +1,6 @@
 {
   "last_node_id": 14,
-  "last_link_id": 16,
+  "last_link_id": 19,
   "nodes": [
     {
       "id": 1,
@@ -273,7 +273,7 @@
       "pos": [440, -400],
       "size": [380, 500],
       "flags": {},
-      "order": 9,
+      "order": 10,
       "mode": 0,
       "inputs": [
         {
@@ -310,6 +310,24 @@
           "type": "LATENT",
           "link": null,
           "shape": 7
+        },
+        {
+          "name": "positive",
+          "type": "CONDITIONING",
+          "link": 11,
+          "shape": 7
+        },
+        {
+          "name": "negative",
+          "type": "CONDITIONING",
+          "link": 12,
+          "shape": 7
+        },
+        {
+          "name": "latent_image",
+          "type": "LATENT",
+          "link": 13,
+          "shape": 7
         }
       ],
       "outputs": [
@@ -318,6 +336,24 @@
           "type": "MODEL",
           "links": [10],
           "slot_index": 0
+        },
+        {
+          "name": "positive",
+          "type": "CONDITIONING",
+          "links": [17],
+          "slot_index": 1
+        },
+        {
+          "name": "negative",
+          "type": "CONDITIONING",
+          "links": [18],
+          "slot_index": 2
+        },
+        {
+          "name": "latent_image",
+          "type": "LATENT",
+          "links": [19],
+          "slot_index": 3
         }
       ],
       "properties": {
@@ -352,7 +388,7 @@
       "pos": [920, 420],
       "size": [280, 106],
       "flags": {},
-      "order": 10,
+      "order": 9,
       "mode": 0,
       "inputs": [],
       "outputs": [
@@ -389,17 +425,17 @@
         {
           "name": "positive",
           "type": "CONDITIONING",
-          "link": 11
+          "link": 17
         },
         {
           "name": "negative",
           "type": "CONDITIONING",
-          "link": 12
+          "link": 18
         },
         {
           "name": "latent_image",
           "type": "LATENT",
-          "link": 13
+          "link": 19
         }
       ],
       "outputs": [
@@ -490,12 +526,15 @@
     [8, 6, 0, 8, 0, "CONDITIONING"],
     [9, 7, 0, 9, 0, "CONDITIONING"],
     [10, 10, 0, 12, 0, "MODEL"],
-    [11, 8, 0, 12, 1, "CONDITIONING"],
-    [12, 9, 0, 12, 2, "CONDITIONING"],
-    [13, 11, 0, 12, 3, "LATENT"],
+    [11, 8, 0, 10, 6, "CONDITIONING"],
+    [12, 9, 0, 10, 7, "CONDITIONING"],
+    [13, 11, 0, 10, 8, "LATENT"],
     [14, 12, 0, 13, 0, "LATENT"],
     [15, 3, 0, 13, 1, "VAE"],
-    [16, 13, 0, 14, 0, "IMAGE"]
+    [16, 13, 0, 14, 0, "IMAGE"],
+    [17, 10, 1, 12, 1, "CONDITIONING"],
+    [18, 10, 2, 12, 2, "CONDITIONING"],
+    [19, 10, 3, 12, 3, "LATENT"]
   ],
   "groups": [],
   "config": {},

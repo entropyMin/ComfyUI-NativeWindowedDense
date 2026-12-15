@@ -42,8 +42,18 @@ def _grid_options():
 
 class NativeWindowedDensePatcher:
     CATEGORY = "model_patches/tiled"
-    RETURN_TYPES = ("MODEL",)
+    RETURN_TYPES = ("MODEL", "CONDITIONING", "CONDITIONING", "LATENT")
+    RETURN_NAMES = ("MODEL", "positive", "negative", "latent_image")
+    OUTPUT_TOOLTIPS = (
+        "Patched MODEL for KSampler.",
+        "Pass-through of the wired positive conditioning; mirrors KSampler's input name.",
+        "Pass-through of the wired negative conditioning; mirrors KSampler's input name.",
+        "Pass-through of the wired latent canvas; mirrors KSampler's input name.",
+    )
     FUNCTION = "patch"
+    DESCRIPTION = ("Samples one full-resolution latent with overlapping diffusion windows. "
+                   "Optional positive / negative / latent_image inputs pass through to outputs named "
+                   "like KSampler's inputs, so one drag connects model, positive, negative and latent_image.")
 
     @classmethod
     def INPUT_TYPES(cls):
@@ -63,8 +73,12 @@ class NativeWindowedDensePatcher:
                 "tile_batch_size": _integer(1, 1, 8),
                 "edge_eps": ("FLOAT", {"default": 0.0, "min": 0.0, "max": 0.2, "step": 0.01}),
                 "enabled": ("BOOLEAN", {"default": True}),
-                # Appended last so saved workflows keep their widget order.
+                # Appended after the original inputs so saved workflows keep their slot and widget order.
                 "ref_window": _choice(REF_WINDOW_MODES),
+                # Pass-throughs named after KSampler's inputs: the matching outputs connect in one drag.
+                "positive": ("CONDITIONING", {"tooltip": "Passed through unchanged to the positive output."}),
+                "negative": ("CONDITIONING", {"tooltip": "Passed through unchanged to the negative output."}),
+                "latent_image": ("LATENT", {"tooltip": "Passed through unchanged to the latent_image output."}),
             },
         }
 
@@ -73,7 +87,7 @@ class NativeWindowedDensePatcher:
               negative_prompt="", reference_latent=None, window_height_px=0, latent_stride_px=0, patch_align_px=0,
               rope_patch="disable", vlm_max_side_px=1024, vlm_cache_device="cpu", vlm_encoder_mode="auto",
               per_window_vlm_uncond=False, tile_batch_size=1, edge_eps=0.0, enabled=True,
-              ref_window="auto", ref_image=None, ref_latent=None):
+              ref_window="auto", ref_image=None, ref_latent=None, positive=None, negative=None, latent_image=None):
         model = model.clone()
         # Keep only the base model in the resolver. Holding the patcher would form a wrapper/patcher cycle.
         resolve = partial(resolve_backbone_spec, SimpleNamespace(model=model.model), backbone_preset,
@@ -113,7 +127,7 @@ class NativeWindowedDensePatcher:
                                             model_patcher_ref=weakref.ref(model),
                                             rope_patch=rope_patch, enabled=enabled)
         model.set_model_unet_function_wrapper(wrapper)
-        return (model,)
+        return model, positive, negative, latent_image
 
 
 class NativeWindowedDenseGridInfo:

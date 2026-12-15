@@ -54,7 +54,7 @@ def model(name="Unknown", channels=None, ratio=None, *, module="mock_dit", model
 
 
 def patch_model(patcher=None, **kwargs):
-    patched, = Patcher().patch(patcher or model(), **kwargs)
+    patched = Patcher().patch(patcher or model(), **kwargs)[0]
     return patched.model_options["model_function_wrapper"]
 
 
@@ -83,9 +83,11 @@ class GridTests(unittest.TestCase):
         self.assertEqual(set(plugin.__all__), {"NODE_CLASS_MAPPINGS", "NODE_DISPLAY_NAME_MAPPINGS"})
         self.assertEqual(set(plugin.NODE_CLASS_MAPPINGS), set(plugin.NODE_DISPLAY_NAME_MAPPINGS))
         self.assertEqual((Patcher.CATEGORY, Patcher.RETURN_TYPES, Patcher.FUNCTION),
-                         ("model_patches/tiled", ("MODEL",), "patch"))
+                         ("model_patches/tiled", ("MODEL", "CONDITIONING", "CONDITIONING", "LATENT"), "patch"))
+        self.assertEqual(Patcher.RETURN_NAMES, ("MODEL", "positive", "negative", "latent_image"))
         ui = Patcher.INPUT_TYPES()
-        defaults = {key: field[1]["default"] for fields in ui.values() for key, field in fields.items() if len(field) > 1}
+        defaults = {key: field[1]["default"] for fields in ui.values() for key, field in fields.items()
+                    if len(field) > 1 and "default" in field[1]}
         for key, value in dict(window_px=1536, min_overlap_px=64, shift_odd_steps=False, per_window_vlm=True,
                                weight_mode="cosine", rope_patch="disable", per_window_vlm_uncond=False,
                                vlm_cache_device="cpu", window_height_px=0, tile_batch_size=1,
@@ -95,11 +97,30 @@ class GridTests(unittest.TestCase):
         self.assertEqual(ui["optional"]["ref_window"][0], ["auto", "enable", "disable"])
         self.assertEqual({key: ui["optional"][key] for key in ("ref_image", "ref_latent")},
                          {"ref_image": ("IMAGE",), "ref_latent": ("LATENT",)})
+        # Pass-through inputs mirror KSampler's input names and sit after the original slots.
+        self.assertEqual([key for key in ui["optional"]][-3:], ["positive", "negative", "latent_image"])
+        self.assertEqual([ui["optional"][key][0] for key in ("positive", "negative", "latent_image")],
+                         ["CONDITIONING", "CONDITIONING", "LATENT"])
         self.assertEqual(tuple(ui["required"]["backbone_preset"][0]), tuple(backbones.BACKBONE_PRESETS))
         config = grid.WindowedDenseConfig()
         for key in ("window_px", "min_overlap_px", "shift_odd_steps", "weight_mode", "window_height_px"):
             self.assertEqual(getattr(config, key), defaults[key])
         self.assertEqual(GridInfo.RETURN_NAMES, ("summary", "even_tiles", "odd_tiles"))
+
+    def test_sampler_inputs_pass_through_unchanged(self):
+        p = model()
+        positive, negative = object(), object()
+        latent = {"samples": torch.zeros(1, 16, 8, 8)}
+        outputs = Patcher().patch(p, positive=positive, negative=negative, latent_image=latent)
+        self.assertEqual(len(outputs), 4)
+        patched, pos, neg, lat = outputs
+        self.assertIs(pos, positive)
+        self.assertIs(neg, negative)
+        self.assertIs(lat, latent)
+        self.assertIsNot(patched, p)
+        self.assertIn("model_function_wrapper", patched.model_options)
+        # Unwired pass-throughs stay None so their outputs are simply left unconnected.
+        self.assertEqual(Patcher().patch(model())[1:], (None, None, None))
 
     def test_axis_invariants_coverage_and_shifted_seam_midpoints(self):
         for align in (1, 2, 4):
@@ -154,7 +175,7 @@ class GridTests(unittest.TestCase):
 
     def test_example_workflows_json_contracts(self):
         ui = Patcher.INPUT_TYPES()
-        conn_types = {"MODEL", "IMAGE", "CLIP", "LATENT"}
+        conn_types = {"MODEL", "IMAGE", "CLIP", "LATENT", "CONDITIONING"}
         wfields = [k for grp in ("required", "optional") for k, f in ui[grp].items()
                    if (f[0] if not isinstance(f[0], list) else "CHOICE") not in conn_types]
         examples = (
@@ -194,6 +215,17 @@ class GridTests(unittest.TestCase):
                 self.assertEqual(len(patchers), 1)
                 self.assertEqual(len(patchers[0]["widgets_values"]), len(wfields))
                 self.assertEqual(patchers[0]["widgets_values"][0], expected_preset)
+                # The patcher mirrors KSampler's four inputs so one drag wires model/positive/negative/latent_image.
+                patcher = patchers[0]
+                self.assertEqual([o["name"] for o in patcher["outputs"]],
+                                 ["MODEL", "positive", "negative", "latent_image"])
+                self.assertEqual([i["name"] for i in patcher["inputs"]][-3:], ["positive", "negative", "latent_image"])
+                samplers = [n for n in data["nodes"] if n["type"] == "KSampler"]
+                self.assertEqual(len(samplers), 1)
+                for slot, name in enumerate(("model", "positive", "negative", "latent_image")):
+                    lid = samplers[0]["inputs"][slot]["link"]
+                    self.assertEqual(samplers[0]["inputs"][slot]["name"], name)
+                    self.assertEqual([(l[1], l[2]) for l in data["links"] if l[0] == lid], [(patcher["id"], slot)])
 
     def test_rectangular_window_gaussian_uniform_and_preview(self):
         common = dict(window_px=64, window_height_px=32, min_overlap_px=16, shift_odd_steps=True)
@@ -325,14 +357,14 @@ class BackboneTests(unittest.TestCase):
         cache = {"device": "auto", "retain": 7}
         opts = {"qwen_image21_cache": cache, "untouched": True}
         p.model_options = {"model_function_wrapper": prior, "transformer_options": opts}
-        clone, = Patcher().patch(p)
+        clone = Patcher().patch(p)[0]
         self.assertIsNot(p, clone)
         self.assertIs(clone.model_options["model_function_wrapper"].prev_wrapper, prior)
         self.assertEqual(clone.model_options["transformer_options"]["qwen_image21_cache"], {"device": "off", "retain": 7})
         self.assertIs(p.model_options["transformer_options"], opts)
         self.assertEqual(cache["device"], "auto")
         p.model_options = {}
-        clone, = Patcher().patch(p)
+        clone = Patcher().patch(p)[0]
         self.assertEqual(clone.model_options["transformer_options"]["qwen_image21_cache"], {"device": "off"})
         self.assertEqual(p.model_options, {})
 
@@ -949,7 +981,7 @@ class VLMTests(unittest.TestCase):
     def test_prewarm_vlm_encodes_before_forward_and_reloads_dit_only_on_cache_miss(self):
         img, clip = source_image(64, 96), CropClip()
         p = model("QwenImage21", 64, 16)
-        patched, = Patcher().patch(p, window_px=64, min_overlap_px=16, source_image=img, clip=clip, positive_prompt="edit")
+        patched = Patcher().patch(p, window_px=64, min_overlap_px=16, source_image=img, clip=clip, positive_prompt="edit")[0]
         run = patched.model_options["model_function_wrapper"]
         events = []
         orig_encode = run.vlm_encoder.encode_tile
@@ -1318,7 +1350,7 @@ class WrapperContractTests(unittest.TestCase):
                 def clone(self): return Patcher()
                 def set_model_unet_function_wrapper(self, fn): self.wrapper = fn
             node = plugin.NODE_CLASS_MAPPINGS['NativeWindowedDensePatcher']()
-            patched, = node.patch(Patcher(), backbone_preset='sdxl_sd15', window_px=32, min_overlap_px=8)
+            patched = node.patch(Patcher(), backbone_preset='sdxl_sd15', window_px=32, min_overlap_px=8)[0]
             x = torch.ones(1, 4, 8, 12, device='cpu')
             call = dict(input=x, timestep=torch.ones(1), c={})
             torch.testing.assert_close(patched.wrapper(lambda z, t, **kw: z + 2, call), x + 2)
