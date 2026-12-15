@@ -259,15 +259,40 @@ class GridTests(unittest.TestCase):
                 else:
                     samplers = [n for n in data["nodes"] if n["type"] == "KSampler"]
                     self.assertEqual(len(samplers), 1)
-                    if fname.startswith("qwen_image_2_1"):
-                        # Official non-Turbo edit template: 25 steps, cfg 1, euler, simple.
-                        self.assertEqual(samplers[0]["widgets_values"][2:],
-                                         [25, 1.0, "euler", "simple", 1.0])
+                    expected_sampler = {
+                        "flux2_klein_9b_base_windowed_edit.json": [20, 5.0, "euler", "simple"],
+                        "flux2_klein_9b_base_windowed_multi_reference_edit.json": [20, 5.0, "euler", "simple"],
+                        "flux3_windowed_edit.json": [50, 1.0, "euler", "simple"],
+                        "flux3_windowed_multi_reference_edit.json": [50, 1.0, "euler", "simple"],
+                        "flux1_windowed_img2img.json": [20, 1.0, "euler", "simple"],
+                        "krea2_windowed_edit.json": [8, 1.0, "euler", "simple"],
+                        "krea2_windowed_multi_reference_edit.json": [8, 1.0, "euler", "simple"],
+                        "qwen_image_2_1_bf16_windowed_edit.json": [25, 1.0, "euler", "simple"],
+                        "qwen_image_2_1_bf16_windowed_multi_reference_edit.json": [25, 1.0, "euler", "simple"],
+                        "qwen_image_edit_2511_windowed_edit.json": [40, 3.0, "euler", "simple"],
+                        "qwen_image_edit_2511_windowed_multi_reference_edit.json": [40, 3.0, "euler", "simple"],
+                        "sd3_windowed_img2img.json": [20, 4.0, "euler", "sgm_uniform"],
+                        "sdxl_windowed_img2img.json": [25, 8.0, "euler", "normal"],
+                        "wan_5d_windowed_t2v.json": [30, 6.0, "uni_pc", "simple"],
+                    }
+                    self.assertEqual(samplers[0]["widgets_values"][2:6], expected_sampler[fname])
                     for slot, name in enumerate(("model", "positive", "negative", "latent_image")):
                         lid = samplers[0]["inputs"][slot]["link"]
                         self.assertEqual(samplers[0]["inputs"][slot]["name"], name)
                         self.assertEqual([(l[1], l[2]) for l in data["links"] if l[0] == lid],
                                          [(patcher["id"], slot)])
+                    if fname.startswith("sd3_"):
+                        self.assertIn("CheckpointLoaderSimple", types)
+                        self.assertNotIn("TripleCLIPLoader", types)
+                    if fname.startswith("krea2_"):
+                        lora, = [n for n in data["nodes"] if n["type"] == "LoraLoaderModelOnly"]
+                        self.assertEqual(lora["widgets_values"],
+                                         ["krea2_style_reference.safetensors", 1.0])
+                        flux_sampling, = [n for n in data["nodes"] if n["type"] == "ModelSamplingFlux"]
+                        self.assertEqual(flux_sampling["widgets_values"], [1.15, 0.5, 1024, 1024])
+                    if fname.startswith("wan_5d_"):
+                        shift, = [n for n in data["nodes"] if n["type"] == "ModelSamplingSD3"]
+                        self.assertEqual(shift["widgets_values"], [8.0])
                 if fname != "wan_5d_windowed_t2v.json":
                     # Edit/img2img examples output at the source latent size, never a fixed empty canvas.
                     self.assertFalse(types & {"EmptyLatentImage", "EmptyFlux2LatentImage", "EmptySD3LatentImage",
@@ -997,6 +1022,7 @@ class VLMTests(unittest.TestCase):
                 return conditioning(clip, prompt, image, vae)
         for family, registrations, extra in (
             ("krea2", {"Krea2EditGroundedEncode": Grounded}, 1024),
+            ("krea2", {"TextEncodeQwenImageEditPlus": QwenPlus}, None),
             ("qwen_image_1x", {"TextEncodeQwenImageEditPlus": QwenPlus, "TextEncodeQwenImageEdit": object}, None),
             ("qwen_image_1x", {"TextEncodeQwenImageEdit": QwenEdit}, None),
         ):

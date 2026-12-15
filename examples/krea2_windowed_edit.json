@@ -1,6 +1,6 @@
 {
-  "last_node_id": 12,
-  "last_link_id": 19,
+  "last_node_id": 14,
+  "last_link_id": 21,
   "nodes": [
     {
       "id": 1,
@@ -40,7 +40,7 @@
         {
           "name": "CLIP",
           "type": "CLIP",
-          "links": [3, 5],
+          "links": [5, 7],
           "slot_index": 0
         }
       ],
@@ -66,7 +66,7 @@
         {
           "name": "VAE",
           "type": "VAE",
-          "links": [6, 18],
+          "links": [8, 20],
           "slot_index": 0
         }
       ],
@@ -79,18 +79,83 @@
     },
     {
       "id": 4,
+      "type": "LoraLoaderModelOnly",
+      "pos": [420, 60],
+      "size": [360, 82],
+      "flags": {},
+      "order": 3,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "model",
+          "type": "MODEL",
+          "link": 1
+        }
+      ],
+      "outputs": [
+        {
+          "name": "MODEL",
+          "type": "MODEL",
+          "links": [2],
+          "slot_index": 0
+        }
+      ],
+      "title": "LoraLoaderModelOnly (Krea2 Style Reference)",
+      "properties": {
+        "Node name for S&R": "LoraLoaderModelOnly"
+      },
+      "widgets_values": [
+        "krea2_style_reference.safetensors",
+        1.0
+      ]
+    },
+    {
+      "id": 5,
+      "type": "ModelSamplingFlux",
+      "pos": [420, 180],
+      "size": [360, 130],
+      "flags": {},
+      "order": 4,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "model",
+          "type": "MODEL",
+          "link": 2
+        }
+      ],
+      "outputs": [
+        {
+          "name": "MODEL",
+          "type": "MODEL",
+          "links": [3],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "ModelSamplingFlux"
+      },
+      "widgets_values": [
+        1.15,
+        0.5,
+        1024,
+        1024
+      ]
+    },
+    {
+      "id": 6,
       "type": "LoadImage",
       "pos": [40, 450],
       "size": [340, 314],
       "flags": {},
-      "order": 3,
+      "order": 5,
       "mode": 0,
       "inputs": [],
       "outputs": [
         {
           "name": "IMAGE",
           "type": "IMAGE",
-          "links": [2, 7],
+          "links": [4, 9],
           "slot_index": 0
         },
         {
@@ -109,30 +174,30 @@
       ]
     },
     {
-      "id": 5,
+      "id": 7,
       "type": "VAEEncode",
       "pos": [440, 460],
       "size": [210, 46],
       "flags": {},
-      "order": 4,
+      "order": 6,
       "mode": 0,
       "inputs": [
         {
           "name": "pixels",
           "type": "IMAGE",
-          "link": 7
+          "link": 9
         },
         {
           "name": "vae",
           "type": "VAE",
-          "link": 6
+          "link": 8
         }
       ],
       "outputs": [
         {
           "name": "LATENT",
           "type": "LATENT",
-          "links": [4, 12],
+          "links": [6, 14],
           "slot_index": 0
         }
       ],
@@ -141,25 +206,25 @@
       }
     },
     {
-      "id": 6,
+      "id": 8,
       "type": "CLIPTextEncode",
       "pos": [440, 180],
       "size": [420, 200],
       "flags": {},
-      "order": 5,
+      "order": 7,
       "mode": 0,
       "inputs": [
         {
           "name": "clip",
           "type": "CLIP",
-          "link": 5
+          "link": 7
         }
       ],
       "outputs": [
         {
           "name": "CONDITIONING",
           "type": "CONDITIONING",
-          "links": [8, 9],
+          "links": [10, 11],
           "slot_index": 0
         }
       ],
@@ -172,25 +237,25 @@
       ]
     },
     {
-      "id": 7,
+      "id": 9,
       "type": "FluxKontextMultiReferenceLatentMethod",
       "pos": [900, 200],
       "size": [340, 58],
       "flags": {},
-      "order": 6,
+      "order": 8,
       "mode": 0,
       "inputs": [
         {
           "name": "conditioning",
           "type": "CONDITIONING",
-          "link": 8
+          "link": 10
         }
       ],
       "outputs": [
         {
           "name": "CONDITIONING",
           "type": "CONDITIONING",
-          "links": [10],
+          "links": [12],
           "slot_index": 0
         }
       ],
@@ -203,25 +268,25 @@
       ]
     },
     {
-      "id": 8,
+      "id": 10,
       "type": "ConditioningZeroOut",
-      "pos": [900, 320],
+      "pos": [900, 360],
       "size": [240, 46],
       "flags": {},
-      "order": 7,
+      "order": 9,
       "mode": 0,
       "inputs": [
         {
           "name": "conditioning",
           "type": "CONDITIONING",
-          "link": 9
+          "link": 11
         }
       ],
       "outputs": [
         {
           "name": "CONDITIONING",
           "type": "CONDITIONING",
-          "links": [11],
+          "links": [13],
           "slot_index": 0
         }
       ],
@@ -231,35 +296,35 @@
       }
     },
     {
-      "id": 9,
+      "id": 11,
       "type": "NativeWindowedDensePatcher",
       "pos": [440, -400],
       "size": [380, 500],
       "flags": {},
-      "order": 8,
+      "order": 10,
       "mode": 0,
       "inputs": [
         {
           "name": "model",
           "type": "MODEL",
-          "link": 1
+          "link": 3
         },
         {
           "name": "source_image",
           "type": "IMAGE",
-          "link": 2,
+          "link": 4,
           "shape": 7
         },
         {
           "name": "clip",
           "type": "CLIP",
-          "link": 3,
+          "link": 5,
           "shape": 7
         },
         {
           "name": "reference_latent",
           "type": "LATENT",
-          "link": 4,
+          "link": 6,
           "shape": 7
         },
         {
@@ -277,19 +342,19 @@
         {
           "name": "positive",
           "type": "CONDITIONING",
-          "link": 10,
+          "link": 12,
           "shape": 7
         },
         {
           "name": "negative",
           "type": "CONDITIONING",
-          "link": 11,
+          "link": 13,
           "shape": 7
         },
         {
           "name": "latent_image",
           "type": "LATENT",
-          "link": 12,
+          "link": 14,
           "shape": 7
         }
       ],
@@ -297,25 +362,25 @@
         {
           "name": "MODEL",
           "type": "MODEL",
-          "links": [13],
+          "links": [15],
           "slot_index": 0
         },
         {
           "name": "positive",
           "type": "CONDITIONING",
-          "links": [14],
+          "links": [16],
           "slot_index": 1
         },
         {
           "name": "negative",
           "type": "CONDITIONING",
-          "links": [15],
+          "links": [17],
           "slot_index": 2
         },
         {
           "name": "latent_image",
           "type": "LATENT",
-          "links": [16],
+          "links": [18],
           "slot_index": 3
         }
       ],
@@ -346,40 +411,40 @@
       ]
     },
     {
-      "id": 10,
+      "id": 12,
       "type": "KSampler",
       "pos": [1260, 120],
       "size": [320, 262],
       "flags": {},
-      "order": 9,
+      "order": 11,
       "mode": 0,
       "inputs": [
         {
           "name": "model",
           "type": "MODEL",
-          "link": 13
+          "link": 15
         },
         {
           "name": "positive",
           "type": "CONDITIONING",
-          "link": 14
+          "link": 16
         },
         {
           "name": "negative",
           "type": "CONDITIONING",
-          "link": 15
+          "link": 17
         },
         {
           "name": "latent_image",
           "type": "LATENT",
-          "link": 16
+          "link": 18
         }
       ],
       "outputs": [
         {
           "name": "LATENT",
           "type": "LATENT",
-          "links": [17],
+          "links": [19],
           "slot_index": 0
         }
       ],
@@ -397,30 +462,30 @@
       ]
     },
     {
-      "id": 11,
+      "id": 13,
       "type": "VAEDecode",
       "pos": [1630, 120],
       "size": [210, 46],
       "flags": {},
-      "order": 10,
+      "order": 12,
       "mode": 0,
       "inputs": [
         {
           "name": "samples",
           "type": "LATENT",
-          "link": 17
+          "link": 19
         },
         {
           "name": "vae",
           "type": "VAE",
-          "link": 18
+          "link": 20
         }
       ],
       "outputs": [
         {
           "name": "IMAGE",
           "type": "IMAGE",
-          "links": [19],
+          "links": [21],
           "slot_index": 0
         }
       ],
@@ -429,18 +494,18 @@
       }
     },
     {
-      "id": 12,
+      "id": 14,
       "type": "SaveImage",
       "pos": [1890, 120],
       "size": [360, 360],
       "flags": {},
-      "order": 11,
+      "order": 13,
       "mode": 0,
       "inputs": [
         {
           "name": "images",
           "type": "IMAGE",
-          "link": 19
+          "link": 21
         }
       ],
       "outputs": [],
@@ -453,25 +518,27 @@
     }
   ],
   "links": [
-    [1, 1, 0, 9, 0, "MODEL"],
-    [2, 4, 0, 9, 1, "IMAGE"],
-    [3, 2, 0, 9, 2, "CLIP"],
-    [4, 5, 0, 9, 3, "LATENT"],
-    [5, 2, 0, 6, 0, "CLIP"],
-    [6, 3, 0, 5, 1, "VAE"],
-    [7, 4, 0, 5, 0, "IMAGE"],
-    [8, 6, 0, 7, 0, "CONDITIONING"],
-    [9, 6, 0, 8, 0, "CONDITIONING"],
-    [10, 7, 0, 9, 6, "CONDITIONING"],
-    [11, 8, 0, 9, 7, "CONDITIONING"],
-    [12, 5, 0, 9, 8, "LATENT"],
-    [13, 9, 0, 10, 0, "MODEL"],
-    [14, 9, 1, 10, 1, "CONDITIONING"],
-    [15, 9, 2, 10, 2, "CONDITIONING"],
-    [16, 9, 3, 10, 3, "LATENT"],
-    [17, 10, 0, 11, 0, "LATENT"],
-    [18, 3, 0, 11, 1, "VAE"],
-    [19, 11, 0, 12, 0, "IMAGE"]
+    [1, 1, 0, 4, 0, "MODEL"],
+    [2, 4, 0, 5, 0, "MODEL"],
+    [3, 5, 0, 11, 0, "MODEL"],
+    [4, 6, 0, 11, 1, "IMAGE"],
+    [5, 2, 0, 11, 2, "CLIP"],
+    [6, 7, 0, 11, 3, "LATENT"],
+    [7, 2, 0, 8, 0, "CLIP"],
+    [8, 3, 0, 7, 1, "VAE"],
+    [9, 6, 0, 7, 0, "IMAGE"],
+    [10, 8, 0, 9, 0, "CONDITIONING"],
+    [11, 8, 0, 10, 0, "CONDITIONING"],
+    [12, 9, 0, 11, 6, "CONDITIONING"],
+    [13, 10, 0, 11, 7, "CONDITIONING"],
+    [14, 7, 0, 11, 8, "LATENT"],
+    [15, 11, 0, 12, 0, "MODEL"],
+    [16, 11, 1, 12, 1, "CONDITIONING"],
+    [17, 11, 2, 12, 2, "CONDITIONING"],
+    [18, 11, 3, 12, 3, "LATENT"],
+    [19, 12, 0, 13, 0, "LATENT"],
+    [20, 3, 0, 13, 1, "VAE"],
+    [21, 13, 0, 14, 0, "IMAGE"]
   ],
   "groups": [],
   "config": {},

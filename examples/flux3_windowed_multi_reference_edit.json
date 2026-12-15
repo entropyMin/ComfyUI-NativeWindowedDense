@@ -23,7 +23,7 @@
         "Node name for S&R": "UNETLoader"
       },
       "widgets_values": [
-        "flux3-klein-fp8.safetensors",
+        "flux3-image-klein-base-int8-convrot.safetensors",
         "default"
       ]
     },
@@ -48,7 +48,7 @@
         "Node name for S&R": "CLIPLoader"
       },
       "widgets_values": [
-        "qwen3vl_4b_fp8_scaled.safetensors",
+        "qwen3vl_4b_int8_convrot.safetensors",
         "flux3",
         "default"
       ]
@@ -231,7 +231,7 @@
         "Node name for S&R": "CLIPTextEncode"
       },
       "widgets_values": [
-        "Relight this entire market street to early-evening blue hour with a cool sky and restrained warm light from existing shopfronts. Keep all people, flags, trees, signs, stalls, and the original street layout. Do not add flags, people, lamps or illuminated signs. Use the second reference image as a lighting and color reference."
+        "In <ref_image_0>, Relight this entire market street to early-evening blue hour with a cool sky and restrained warm light from existing shopfronts. Keep all people, flags, trees, signs, stalls, and the original street layout. Do not add flags, people, lamps or illuminated signs. Use <ref_image_1> as a lighting and color reference."
       ]
     },
     {
@@ -556,8 +556,8 @@
       "widgets_values": [
         42,
         "fixed",
-        20,
-        4.0,
+        50,
+        1.0,
         "euler",
         "simple",
         1.0

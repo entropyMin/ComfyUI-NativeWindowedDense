@@ -193,6 +193,7 @@ class PerWindowVLMEncoder:
 
     def _backend(self):
         mode = self.vlm_encoder_mode
+        automatic = mode == "auto"
         if mode == "auto":
             mode = {"krea2": "krea2_grounded", "qwen_image_1x": "qwen_image_edit"}.get(
                 self.backbone_family, "clip_tokenize"
@@ -207,6 +208,12 @@ class PerWindowVLMEncoder:
             for name in names:
                 if name in registry:
                     return mode, registry[name]
+            # Official Krea2 style-reference templates encode image conditions with the
+            # Qwen Image Edit Plus node; use it when the custom grounded encoder is absent.
+            if automatic and mode == "krea2_grounded":
+                for name in ("TextEncodeQwenImageEditPlus", "TextEncodeQwenImageEdit"):
+                    if name in registry:
+                        return "qwen_image_edit", registry[name]
         return "clip_tokenize", None
 
     def _tokenize_crop(self, prompt, crop, *, has_reference_latents=False, ref_crops=()):

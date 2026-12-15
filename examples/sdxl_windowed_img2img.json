@@ -321,10 +321,10 @@
       "widgets_values": [
         42,
         "fixed",
-        30,
-        5.0,
-        "dpmpp_2m",
-        "karras",
+        25,
+        8.0,
+        "euler",
+        "normal",
         0.6
       ]
     },
