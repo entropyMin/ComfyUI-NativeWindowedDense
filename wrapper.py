@@ -13,7 +13,9 @@ import torch
 import torch.nn.functional as F
 
 from .per_window_vlm import SPATIAL_CONDITION_KEYS, sampled_values, select_batch_tensor, tensor_version
-from .window_grid import aligned_length, image_rect, plan_window_grid, window_weight_2d
+from .window_grid import (
+    aligned_length, image_rect, plan_window_grid, reference_decision, reference_matches_aspect, window_weight_2d,
+)
 
 
 log = logging.getLogger(__name__)
@@ -89,22 +91,27 @@ def _crop(value, tile, canvas_hw, *, scaled=False, downsampled=False):
     return _extend_edges(view, tile.height * factor, tile.width * factor).contiguous()
 
 
+def _same_latent(a, b):
+    """Cheap content match for a wired reference the model already normalized into the conditioning."""
+    return (a.ndim == b.ndim and a.shape == b.shape and a.dtype == b.dtype
+            and sampled_values(a) == sampled_values(b))
+
+
 class SpatialConditionSlicer:
-    def __init__(self, cache_size=4):
+    def __init__(self, cache_size=4, ref_window="auto"):
         self.cache_size = cache_size
+        self.ref_window = ref_window
         self.resample_cache = {}
-        self._aspect_logged = False
+        self._logged = set()
+        self._windowed = frozenset()
 
     def _reference(self, ref, canvas_hw, backbone):
+        """Resample a windowed reference onto the canvas once (packed 2×2 latents in unpacked space)."""
         if ref.ndim not in (4, 5) or tuple(ref.shape[-2:]) == canvas_hw:
             return ref
         h, w = canvas_hw
         rh, rw = ref.shape[-2:]
-        if min(rh, rw) < 1 or abs(rw * h - w * rh) > 0.02 * w * rh:
-            if not self._aspect_logged:
-                log.info("Keeping reference %s global on canvas %s (aspect ratio differs by over 2%%)",
-                         tuple(ref.shape), canvas_hw)
-                self._aspect_logged = True
+        if min(rh, rw) < 1 or not reference_matches_aspect((rh, rw), canvas_hw):
             return ref
         key = (ref.data_ptr(), tuple(ref.shape), str(ref.dtype), str(ref.device), h, w)
         packed = backbone.latent_is_packed_2x2 and ref.ndim == 4 and ref.shape[1] == 128
@@ -128,26 +135,75 @@ class SpatialConditionSlicer:
             self.resample_cache[key] = (fingerprint, result)
         return result
 
-    def prepare(self, c, x, backbone, reference_latent=None, reference_source=None):
+    def _keep_global(self, ref, canvas_hw, reason):
+        key = (reason, tuple(ref.shape), canvas_hw)
+        if key not in self._logged:
+            self._logged.add(key)
+            log.info("Keeping reference %s global on canvas %s (%s)", tuple(ref.shape), canvas_hw, reason)
+
+    @staticmethod
+    def _merge_wired(refs, src_entries, reference_source, ref_latents):
+        """Splice the wired src into the conditioning references, then append the wired refs.
+
+        A raw tensor that the model already normalized into the conditioning is
+        replaced rather than duplicated; a batched ref_latent arrives pre-split.
+        """
+        entries = list(refs) if isinstance(refs, (tuple, list)) else ([] if refs is None else [refs])
+
+        def is_src(ref):
+            if ref is reference_source or any(ref is entry for entry in src_entries):
+                return True
+            src = src_entries[0] if len(src_entries) == 1 else None
+            return src is not None and isinstance(ref, torch.Tensor) and _same_latent(ref, src)
+
+        merged, replaced = [], False
+        for ref in entries:
+            if is_src(ref):
+                merged.extend(src_entries)
+                replaced = True
+            else:
+                merged.append(ref)
+        if src_entries and not replaced:
+            merged[:0] = src_entries
+        return merged + list(ref_latents)
+
+    def prepare(self, c, x, backbone, reference_latent=None, reference_source=None, ref_latents=()):
+        """Decide per reference whether it follows the canvas windows or stays whole.
+
+        The wired src (`reference_latent`) always follows the canvas when its aspect
+        permits; every other reference obeys `ref_window` (auto/enable/disable).
+        """
         prepared = dict(c)
         canvas_hw = tuple(x.shape[-2:])
+        src_entries = [reference_latent] if reference_latent is not None else []
+        wired = {id(entry) for entry in (*src_entries, *ref_latents)}
+        present = [key for key in REFERENCE_LATENT_KEYS if prepared.get(key) is not None]
+        if src_entries or ref_latents:
+            present = present or ["ref_latents"]
+            for key in present:
+                prepared[key] = self._merge_wired(prepared.get(key), src_entries, reference_source, ref_latents)
+        windowed = set()
 
         def prepare_ref(ref):
+            if not isinstance(ref, torch.Tensor) or ref.ndim not in (4, 5):
+                return ref
+            shape = tuple(ref.shape[-2:])
+            if any(ref is entry for entry in src_entries):
+                decision = reference_matches_aspect(shape, canvas_hw), "aspect ratio differs from the canvas by over 2%"
+            else:
+                decision = reference_decision(shape, canvas_hw, self.ref_window)
+            if not decision[0]:
+                self._keep_global(ref, canvas_hw, decision[1])
+                return ref
             result = self._reference(ref, canvas_hw, backbone)
-            return result.to(x) if ref is reference_latent else result
+            if id(ref) in wired:
+                result = result.to(x)
+            windowed.add(id(result))
+            return result
 
-        present = [key for key in REFERENCE_LATENT_KEYS if prepared.get(key) is not None]
         for key in present:
             prepared[key] = _map_tensors(prepared[key], prepare_ref)
-
-        if reference_latent is not None:
-            for key in (present or ["ref_latents"]):
-                refs = prepared.get(key)
-                refs = list(refs) if isinstance(refs, (tuple, list)) else ([] if refs is None else [refs])
-                refs = [reference_latent if r is reference_source else r for r in refs]
-                if not any(r is reference_latent for r in refs):
-                    refs.insert(0, reference_latent)
-                prepared[key] = _map_tensors(refs, prepare_ref)
+        self._windowed = frozenset(windowed)
         return prepared
 
     def _slice_ref_states(self, ref_states, ref_shapes, tile, canvas_hw):
@@ -177,11 +233,13 @@ class SpatialConditionSlicer:
         for key in SPATIAL_CONDITION_KEYS:
             if key in c:
                 result[key] = _map_tensors(c[key], lambda v: _crop(v, tile, canvas_hw, scaled=True))
+        windowed = self._windowed
         for key in REFERENCE_LATENT_KEYS:
             if key in c:
                 result[key] = _map_tensors(
-                    c[key], lambda v: _crop(v, tile, canvas_hw) if v.ndim in (4, 5) else v)
-        if "ref_states" in c and "ref_shapes" in c:
+                    c[key], lambda v: _crop(v, tile, canvas_hw)
+                    if isinstance(v, torch.Tensor) and v.ndim in (4, 5) and id(v) in windowed else v)
+        if "ref_states" in c and "ref_shapes" in c and self.ref_window != "disable":
             result["ref_states"], result["ref_shapes"] = self._slice_ref_states(
                 c["ref_states"], c["ref_shapes"], tile, canvas_hw)
         result["transformer_options"] = _map_tensors(
@@ -270,8 +328,8 @@ def _merge(values, batch_size, key=None):
 
 class WindowedDenseModelWrapper:
     def __init__(self, config, backbone, *, prev_wrapper=None, enabled=True, rope_patch="disable",
-                 vlm_encoder=None, reference_latent=None, reference_source=None, resolve_runtime=None,
-                 model_identity=None, model_patcher_ref=None):
+                 vlm_encoder=None, reference_latent=None, reference_source=None, ref_latents=(),
+                 resolve_runtime=None, model_identity=None, model_patcher_ref=None):
         self.config = config
         self.backbone = backbone
         self.prev_wrapper = prev_wrapper
@@ -280,11 +338,12 @@ class WindowedDenseModelWrapper:
         self.vlm_encoder = vlm_encoder
         self.reference_latent = reference_latent
         self.reference_source = reference_source
+        self.ref_latents = list(ref_latents)
         self.resolve_runtime = resolve_runtime
         self.model_identity = id(self) if model_identity is None else model_identity
         self.model_patcher_ref = model_patcher_ref
         self.step_tracker = StepTracker()
-        self.slicer = SpatialConditionSlicer()
+        self.slicer = SpatialConditionSlicer(ref_window=config.ref_window)
         self._specs = {}
         self._weight_cache = (None, {})
         self._vlm_skip_logged = False
@@ -377,7 +436,8 @@ class WindowedDenseModelWrapper:
             encoder = None
         active_vlm = encoder is not None and (0 in roles or encoder.per_window_vlm_uncond and 1 in roles)
         fits = h <= config.window_h_lat and w <= config.window_w_lat
-        if fits and (h, w) == canvas_hw and not active_vlm and self.reference_latent is None:
+        if (fits and (h, w) == canvas_hw and not active_vlm
+                and self.reference_latent is None and not self.ref_latents):
             return self._execute(model_function, args)
         if x.shape[0] % len(roles):
             raise ValueError("The input batch must contain equally sized CFG branches")
@@ -385,7 +445,7 @@ class WindowedDenseModelWrapper:
 
         step = self.step_tracker.step_for(self.model_identity, canvas_hw, x.shape[0], t, c) if config.shift_odd_steps else 0
         tiles = plan_window_grid(h, w, config, step=step)
-        prepared = self.slicer.prepare(c, x, backbone, self.reference_latent, self.reference_source)
+        prepared = self.slicer.prepare(c, x, backbone, self.reference_latent, self.reference_source, self.ref_latents)
         prepared["transformer_options"] = dict(prepared.get("transformer_options", {}), cond_or_uncond=roles)
         x = _extend_edges(x, h, w)
         t = torch.as_tensor(t, device=x.device).reshape(-1)

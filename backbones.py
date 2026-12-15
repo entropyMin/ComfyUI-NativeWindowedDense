@@ -22,8 +22,8 @@ class BackboneSpec:
 
 BACKBONE_PRESETS = {s.family: s for s in (
     BackboneSpec("auto", 8, 16, 2, None),
-    BackboneSpec("flux3_klein", 16, 16, 1, 128, True, rope_flavour="flux"),
-    BackboneSpec("flux2_klein_9b", 16, 16, 1, 128, True, rope_flavour="flux"),
+    BackboneSpec("flux3", 16, 16, 1, 128, True, rope_flavour="flux"),
+    BackboneSpec("flux2", 16, 16, 1, 128, True, rope_flavour="flux"),
     BackboneSpec("flux1", 8, 16, 2, 16, rope_flavour="flux"),
     BackboneSpec("krea2", 8, 16, 2, 16, vlm_capable=True, rope_flavour="qwen"),
     BackboneSpec("qwen_image_2_1", 16, 16, 1, 64, vlm_capable=True, rope_flavour="qwen21"),
@@ -33,6 +33,12 @@ BACKBONE_PRESETS = {s.family: s for s in (
     BackboneSpec("wan_5d", 8, 16, 2, 16),
     BackboneSpec("generic", 8, 16, 2, None),
 )}
+
+# Preset names used by workflows saved before the FLUX presets were renamed.
+LEGACY_BACKBONE_ALIASES = {
+    "flux3_klein": "flux3",
+    "flux2_klein_9b": "flux2",
+}
 
 
 def _tag(obj):
@@ -50,9 +56,9 @@ def _detect(dm, model, fmt, channels, stride, x):
     if "qwen" in name:
         return "qwen_image_1x"
     if "flux3" in name or "imageklein" in name or "flux3" in _tag(fmt):
-        return "flux3_klein"
+        return "flux3"
     if "flux2" in name or (channels == 128 and stride in (None, 16)):
-        return "flux2_klein_9b"
+        return "flux2"
     if any(tag in name for tag in ("flux", "chroma", "zimage", "hidream")):
         return "flux1"
     if any(tag in name for tag in ("sd3", "mmdit", "auraflow")):
@@ -69,6 +75,7 @@ def _detect(dm, model, fmt, channels, stride, x):
 
 
 def resolve_backbone_spec(model_patcher, preset="auto", latent_stride_override=0, patch_align_override=0, input_x=None):
+    preset = LEGACY_BACKBONE_ALIASES.get(preset, preset)
     if preset not in BACKBONE_PRESETS:
         raise ValueError(f"Unknown backbone preset {preset!r}")
     if min(latent_stride_override, patch_align_override) < 0:

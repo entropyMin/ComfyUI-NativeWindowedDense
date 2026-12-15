@@ -88,9 +88,13 @@ class GridTests(unittest.TestCase):
         defaults = {key: field[1]["default"] for fields in ui.values() for key, field in fields.items() if len(field) > 1}
         for key, value in dict(window_px=1536, min_overlap_px=64, shift_odd_steps=False, per_window_vlm=True,
                                weight_mode="cosine", rope_patch="disable", per_window_vlm_uncond=False,
-                               vlm_cache_device="cpu", window_height_px=0, tile_batch_size=1).items():
+                               vlm_cache_device="cpu", window_height_px=0, tile_batch_size=1,
+                               ref_window="auto").items():
             self.assertEqual(defaults[key], value)
         self.assertEqual(ui["required"]["weight_mode"][0], ["cosine", "tent", "gaussian", "uniform"])
+        self.assertEqual(ui["optional"]["ref_window"][0], ["auto", "enable", "disable"])
+        self.assertEqual({key: ui["optional"][key] for key in ("ref_image", "ref_latent")},
+                         {"ref_image": ("IMAGE",), "ref_latent": ("LATENT",)})
         self.assertEqual(tuple(ui["required"]["backbone_preset"][0]), tuple(backbones.BACKBONE_PRESETS))
         config = grid.WindowedDenseConfig()
         for key in ("window_px", "min_overlap_px", "shift_odd_steps", "weight_mode", "window_height_px"):
@@ -153,14 +157,30 @@ class GridTests(unittest.TestCase):
         conn_types = {"MODEL", "IMAGE", "CLIP", "LATENT"}
         wfields = [k for grp in ("required", "optional") for k, f in ui[grp].items()
                    if (f[0] if not isinstance(f[0], list) else "CHOICE") not in conn_types]
-        for fname, expected_preset in (
-            ("flux2_klein_9b_base_windowed_edit.json", "flux2_klein_9b"),
+        examples = (
+            ("flux2_klein_9b_base_windowed_edit.json", "flux2"),
+            ("flux3_windowed_edit.json", "flux3"),
+            ("flux1_windowed_img2img.json", "flux1"),
+            ("krea2_windowed_edit.json", "krea2"),
             ("qwen_image_2_1_turbo_bf16_windowed_edit.json", "qwen_image_2_1"),
             ("qwen_image_edit_2511_windowed_edit.json", "qwen_image_1x"),
-        ):
+            ("sd3_windowed_img2img.json", "sd3"),
+            ("sdxl_windowed_img2img.json", "sdxl_sd15"),
+            ("wan_5d_windowed_t2v.json", "wan_5d"),
+        )
+        # Every concrete backbone family ships an example; auto/generic reuse them with another preset.
+        self.assertEqual({preset for _, preset in examples},
+                         set(backbones.BACKBONE_PRESETS) - {"auto", "generic"})
+        self.assertEqual({p.name for p in (PLUGIN / "examples").glob("*.json")}, {f for f, _ in examples})
+        for fname, expected_preset in examples:
             with self.subTest(workflow=fname):
                 data = json.loads((PLUGIN / "examples" / fname).read_text(encoding="utf-8"))
                 by_id = {n["id"]: n for n in data["nodes"]}
+                self.assertEqual(len(by_id), len(data["nodes"]), "duplicate node ids")
+                types = {n["type"] for n in data["nodes"]}
+                # Examples encode/decode with the plain VAE nodes by default, never the tiled variants.
+                self.assertIn("VAEDecode", types)
+                self.assertFalse(types & {"VAEEncodeTiled", "VAEDecodeTiled"}, types)
                 self.assertEqual(data["last_node_id"], max(by_id))
                 self.assertEqual(data["last_link_id"], max(l[0] for l in data["links"]))
                 for lid, src, sslot, dst, dslot, ltype in data["links"]:
@@ -168,6 +188,8 @@ class GridTests(unittest.TestCase):
                     self.assertEqual(by_id[dst]["inputs"][dslot]["link"], lid)
                     self.assertEqual(by_id[src]["outputs"][sslot]["type"], ltype)
                     self.assertEqual(by_id[dst]["inputs"][dslot]["type"], ltype)
+                self.assertEqual(sorted(l[0] for l in data["links"]), list(range(1, data["last_link_id"] + 1)))
+                self.assertEqual(sorted(by_id), list(range(1, data["last_node_id"] + 1)))
                 patchers = [n for n in data["nodes"] if n["type"] == "NativeWindowedDensePatcher"]
                 self.assertEqual(len(patchers), 1)
                 self.assertEqual(len(patchers[0]["widgets_values"]), len(wfields))
@@ -201,18 +223,54 @@ class GridTests(unittest.TestCase):
 
     def test_invalid_geometry_gives_actionable_error(self):
         for kw in ({"window_height_px": -16}, {"min_overlap_px": 65}, {"window_height_px": 64},
-                   {"weight_mode": "other"}, {"patch_align_px": 11}, {"tile_batch_size": 0}, {"edge_eps": 1}):
+                   {"weight_mode": "other"}, {"patch_align_px": 11}, {"tile_batch_size": 0}, {"edge_eps": 1},
+                   {"ref_window": "sometimes"}):
             with self.assertRaises(ValueError):
                 grid.WindowedDenseConfig(**kw)
         with self.assertRaises(ValueError):
             grid.plan_axis_windows(17, 12, 2, align=2)
+        with self.assertRaises(ValueError):
+            grid.reference_decision((4, 4), (8, 8), "sometimes")
+
+    def test_reference_decision_thresholds_and_grid_info_preview(self):
+        self.assertTrue(grid.reference_is_aligned((6, 9), (8, 12)))
+        self.assertTrue(grid.reference_is_aligned((4000, 3000), (4096, 3072)))
+        self.assertFalse(grid.reference_is_aligned((4, 6), (8, 12)))  # half the canvas
+        self.assertFalse(grid.reference_is_aligned((6, 6), (8, 12)))  # other aspect
+        self.assertEqual(grid.reference_decision((4, 6), (8, 12), "auto"),
+                         (False, "size outside 75%-133% of the canvas"))
+        self.assertEqual(grid.reference_decision((4, 6), (8, 12), "enable"), (True, "ref_window=enable"))
+        self.assertEqual(grid.reference_decision((8, 12), (8, 12), "disable"), (False, "ref_window=disable"))
+        self.assertEqual(grid.reference_decision((8, 12), (8, 12), "auto"), (True, "same aspect and comparable size"))
+        self.assertEqual(grid.reference_decision((6, 6), (8, 12), "enable")[0], False)  # never distorted
+        base = dict(backbone_preset="flux2", window_px=1536, min_overlap_px=64)
+        plain, _, _ = GridInfo().inspect_grid(4096, 4096, **base)
+        self.assertNotIn("Reference", plain)
+        for ref_hw, mode, text in (
+            ((2048, 2048), "auto", "Reference 2048 × 2048 px → kept whole in every window "
+                                   "(size outside 75%-133% of the canvas) [ref_window=auto]."),
+            ((2048, 2048), "enable", "Reference 2048 × 2048 px → windowed per tile like the canvas (ref_window=enable)."),
+            ((4096, 2048), "enable", "→ kept whole in every window (aspect ratio differs from the canvas by over 2%)"),
+            ((4000, 4000), "auto", "→ windowed per tile like the canvas (same aspect and comparable size) [ref_window=auto]."),
+            ((4096, 4096), "disable", "→ kept whole in every window (ref_window=disable)."),
+        ):
+            with self.subTest(ref=ref_hw, mode=mode):
+                summary, _, _ = GridInfo().inspect_grid(4096, 4096, ref_height_px=ref_hw[0], ref_width_px=ref_hw[1],
+                                                        ref_window=mode, **base)
+                self.assertIn(text, summary)
+                self.assertEqual(summary.count("Reference"), 1)
+        summary, report = grid.format_grid_summary(
+            4096, 4096, grid.WindowedDenseConfig(latent_stride_px=16, patch_align_px=16),
+            reference_px=(4096, 4096))
+        self.assertEqual((report["reference_px"], report["reference_windowed"]), ((4096, 4096), True))
+        self.assertIn("Reference 4096 × 4096 px → windowed per tile like the canvas", summary)
 
 
 class BackboneTests(unittest.TestCase):
     def test_auto_detection_on_comfy_model_metadata_and_runtime_tensors(self):
         cases = [
-            ("Flux2", "comfy.ldm.flux.model", 128, 16, (1, 128, 4, 4), {}, "flux2_klein_9b", 1, "flux"),
-            ("Klein", "comfy.ldm.flux3.model", 128, 16, (1, 128, 4, 4), {}, "flux3_klein", 1, "flux"),
+            ("Flux2", "comfy.ldm.flux.model", 128, 16, (1, 128, 4, 4), {}, "flux2", 1, "flux"),
+            ("Klein", "comfy.ldm.flux3.model", 128, 16, (1, 128, 4, 4), {}, "flux3", 1, "flux"),
             ("Transformer", "comfy.ldm.krea2.model", 16, 8, (1, 16, 1, 8, 8), {"patch_size": 2}, "krea2", 2, "qwen"),
             ("DiT", "image", 64, 16, (1, 64, 1, 4, 4),
              {"select_prefix_cache": None, "pe_embedder": object(), "build_sequence": None}, "qwen_image_2_1", 1, "qwen21"),
@@ -235,6 +293,16 @@ class BackboneTests(unittest.TestCase):
                 self.assertEqual(spec.vlm_capable, family in ("krea2", "qwen_image_2_1", "qwen_image_1x"))
                 self.assertEqual(spec.disable_qwen21_prefix_cache, family == "qwen_image_2_1")
 
+    def test_legacy_flux_preset_names_alias_new_families(self):
+        for legacy, family in (("flux2_klein_9b", "flux2"), ("flux3_klein", "flux3")):
+            with self.subTest(preset=legacy):
+                spec = backbones.resolve_backbone_spec(model(), legacy)
+                self.assertEqual(spec.family, family)
+                self.assertEqual((spec.latent_channels, spec.latent_stride_px, spec.patch_size), (128, 16, 1))
+        self.assertNotIn("flux2_klein_9b", backbones.BACKBONE_PRESETS)
+        self.assertNotIn("flux3_klein", backbones.BACKBONE_PRESETS)
+        self.assertEqual(tuple(backbones.BACKBONE_PRESETS)[:3], ("auto", "flux3", "flux2"))
+
     def test_cascade_stride_overrides_generic_and_runtime_only_packed(self):
         self.assertEqual(backbones.resolve_backbone_spec(model(channels=4, model_type="STABLE_CASCADE")).latent_stride_px, 4)
         p = model(channels=16, ratio=8, patch_size=(1, 2, 3))
@@ -248,7 +316,7 @@ class BackboneTests(unittest.TestCase):
         run = patch_model(bare)
         packed, cfg = run._geometry(torch.zeros(1, 128, 4, 4))
         self.assertTrue(packed.latent_is_packed_2x2)
-        self.assertEqual((packed.family, cfg.latent_stride_px), ("flux2_klein_9b", 16))
+        self.assertEqual((packed.family, cfg.latent_stride_px), ("flux2", 16))
         self.assertEqual(backbones.resolve_backbone_spec(model("QwenImage21", 16), "qwen_image_2_1").patch_size, 2)
 
     def test_qwen_cache_guard_on_clone_only_and_chained_wrapper_capture(self):
@@ -299,8 +367,8 @@ class StepAndSamplerTests(unittest.TestCase):
     def test_denoised_and_euler_trajectory_match_r43_velocity_blending(self):
         generator = torch.Generator(device="cpu").manual_seed(8743)
         for family, shape, stride, align in (
-            ("flux2_klein_9b", (1, 128, 128, 128), 16, 16),
-            ("flux3_klein", (1, 128, 128, 128), 16, 16),
+            ("flux2", (1, 128, 128, 128), 16, 16),
+            ("flux3", (1, 128, 128, 128), 16, 16),
             ("krea2", (1, 16, 1, 256, 256), 8, 16),
             ("qwen_image_2_1", (1, 64, 1, 128, 128), 16, 16),
             ("sdxl_sd15", (1, 4, 192, 320), 8, 8),
@@ -399,7 +467,7 @@ class SpatialTests(unittest.TestCase):
         naive = F.interpolate(source, size=(128, 128), mode="bilinear", align_corners=False)
         self.assertGreater(float((naive - expected).abs().max()), 1e-2)
         p = model("Flux2", 128, 16)
-        run = patch_model(p)
+        run = patch_model(p, ref_window="enable")
         x = torch.zeros(1, 128, 128, 128)
         with patch.object(wrapper.F, "interpolate", wraps=F.interpolate) as resize:
             for sigma in (1, 0.6):
@@ -417,7 +485,7 @@ class SpatialTests(unittest.TestCase):
 
     def test_planar_5d_resample_fifo_fingerprint_and_aspect_threshold(self):
         spec = backbones.BACKBONE_PRESETS["krea2"]
-        slicer = wrapper.SpatialConditionSlicer(cache_size=2)
+        slicer = wrapper.SpatialConditionSlicer(cache_size=2, ref_window="enable")
         x = torch.zeros(1, 2, 3, 8, 12)
         sources = [torch.arange(36).reshape(1, 1, 3, 2, 6).repeat_interleave(2, dim=-2).float() + i for i in range(3)]
         handles = []
@@ -462,7 +530,7 @@ class SpatialTests(unittest.TestCase):
     def test_comfyui_runtime_ref_latents_key_packed_resampling_flux3_states_and_qwen21(self):
         # Verify real ComfyUI runtime key `ref_latents` is resampled & sliced per tile
         p = model("Flux2", 128, 16)
-        run = patch_model(p, window_px=1024, min_overlap_px=0)
+        run = patch_model(p, window_px=1024, min_overlap_px=0, ref_window="enable")
         x = torch.zeros(1, 128, 128, 128)
         half_ref = torch.ones(1, 128, 64, 64)
         seen_shapes = []
@@ -552,6 +620,86 @@ class SpatialTests(unittest.TestCase):
             return z
         run(forward, args(x, {"control": control}))
         self.assertIs(control["output"][0], half)
+
+    def test_reference_window_modes_window_or_keep_each_reference_for_every_tile(self):
+        spec = backbones.BACKBONE_PRESETS["krea2"]
+        x = torch.zeros(1, 16, 1, 8, 12)
+        canvas = (8, 12)
+        tile = grid.WindowTile(0, 4, 0, 6)
+        aligned = torch.arange(16 * 6 * 9).reshape(1, 16, 6, 9).float()
+        resized_aligned = F.interpolate(aligned.reshape(-1, 1, 6, 9), canvas, mode="bilinear",
+                                        align_corners=False).reshape(1, 16, *canvas)
+        small = torch.arange(16 * 4 * 6).reshape(1, 16, 4, 6).float()
+        wide = torch.arange(16 * 8 * 9).reshape(1, 16, 8, 9).float()
+
+        def prepare_slice(ref, mode):
+            slicer = wrapper.SpatialConditionSlicer(ref_window=mode)
+            prepared = slicer.prepare({"reference_latents": [ref]}, x, spec)
+            return slicer, prepared["reference_latents"][0], slicer.slice(prepared, tile, canvas)["reference_latents"][0]
+
+        # auto: same aspect AND comparable size follows the canvas tiles.
+        slicer, stored, sliced = prepare_slice(aligned, "auto")
+        torch.testing.assert_close(stored, resized_aligned)
+        torch.testing.assert_close(sliced, resized_aligned[..., :4, :6])
+        self.assertIsNot(sliced, stored)
+
+        # auto: a same-aspect reference half the canvas size is kept whole, with one log line.
+        slicer = wrapper.SpatialConditionSlicer(ref_window="auto")
+        with self.assertLogs(wrapper.log, "INFO") as logged:
+            prepared = slicer.prepare({"reference_latents": [small]}, x, spec)
+            for _ in range(2):
+                kept = slicer.slice(prepared, tile, canvas)["reference_latents"][0]
+        self.assertIn("size outside 75%-133% of the canvas", "\n".join(logged.output))
+        self.assertEqual(sum("Keeping reference" in line for line in logged.output), 1)
+        self.assertIs(prepared["reference_latents"][0], small)
+        self.assertIs(kept, small)
+        self.assertFalse(slicer.resample_cache)
+
+        # A reference with a different aspect is never stretched, even with ref_window=enable.
+        _, stored, sliced = prepare_slice(wide, "auto")
+        self.assertIs(stored, wide)
+        self.assertIs(sliced, wide)
+        _, stored, sliced = prepare_slice(wide, "enable")
+        self.assertIs(stored, wide)
+        self.assertIs(sliced, wide)
+
+        # enable forces windowing for any same-aspect reference regardless of its size.
+        _, stored, sliced = prepare_slice(small, "enable")
+        resized_small = F.interpolate(small.reshape(-1, 1, 4, 6), canvas, mode="bilinear",
+                                      align_corners=False).reshape(1, 16, *canvas)
+        torch.testing.assert_close(stored, resized_small)
+        torch.testing.assert_close(sliced, resized_small[..., :4, :6])
+
+        # disable keeps every reference whole, including one that auto would window.
+        _, stored, sliced = prepare_slice(aligned, "disable")
+        self.assertIs(stored, aligned)
+        self.assertIs(sliced, aligned)
+
+        # The wired src always follows the canvas when its aspect permits, even with disable.
+        slicer = wrapper.SpatialConditionSlicer(ref_window="disable")
+        prepared = slicer.prepare({"reference_latents": [small]}, x, spec,
+                                  reference_latent=aligned, reference_source=aligned)
+        refs = prepared["reference_latents"]
+        self.assertEqual(len(refs), 2)
+        torch.testing.assert_close(refs[0], resized_aligned)
+        self.assertIs(refs[1], small)
+        sliced_refs = slicer.slice(prepared, tile, canvas)["reference_latents"]
+        torch.testing.assert_close(sliced_refs[0], resized_aligned[..., :4, :6])
+        self.assertIs(sliced_refs[1], small)
+
+        # Flux3-style pre-encoded reference states are sliced only when windowing is allowed.
+        states = torch.arange(8 * 12 + 16, dtype=torch.float32).reshape(1, -1, 1).expand(1, -1, 4).contiguous()
+        c = {"ref_states": states, "ref_shapes": [(8, 12), (4, 4)]}
+        kept = wrapper.SpatialConditionSlicer(ref_window="disable").slice(c, tile, canvas)
+        self.assertIs(kept["ref_states"], states)
+        self.assertEqual(kept["ref_shapes"], [(8, 12), (4, 4)])
+        cropped = wrapper.SpatialConditionSlicer(ref_window="enable").slice(c, tile, canvas)
+        self.assertEqual(cropped["ref_shapes"], [(4, 6), (4, 4)])
+        expected_states = torch.cat([
+            states[0, :96].reshape(1, 8, 12, 4)[:, :4, :6].reshape(1, 24, 4),
+            states[0, 96:].reshape(1, 16, 4),
+        ], dim=1)
+        torch.testing.assert_close(cropped["ref_states"], expected_states)
 
 
 class CropClip:
@@ -709,7 +857,7 @@ class VLMTests(unittest.TestCase):
         self.assertIs(c["reference_latents"][0], shared)
 
     def test_pure_text_families_skip_vlm_and_preserve_text(self):
-        for family in ("flux2_klein_9b", "flux3_klein", "flux1", "sd3", "sdxl_sd15", "wan_5d"):
+        for family in ("flux2", "flux3", "flux1", "sd3", "sdxl_sd15", "wan_5d"):
             clip = CropClip()
             spec = backbones.BACKBONE_PRESETS[family]
             run = patch_model(backbone_preset=family, source_image=source_image(32, 64), clip=clip,
@@ -883,6 +1031,155 @@ class VLMTests(unittest.TestCase):
             enc.source_image = img.clone()
             self.assertIsNone(enc.image_fingerprint()[-2])
 
+    def test_reference_image_crops_modes_side_limit_logging_and_content_cache_key(self):
+        class RefClip:
+            def __init__(self):
+                self.calls = []
+
+            def tokenize(self, prompt, *, images):
+                self.calls.append([image.clone() for image in images])
+                return prompt, len(images)
+
+            def encode_from_tokens_scheduled(self, tokens):
+                prompt, count = tokens
+                return [[torch.full((1, 4, 3), float(count)), {}]]
+
+        img = source_image(64, 64)
+        refs = torch.arange(2 * 64 * 64 * 3, dtype=torch.float32).reshape(2, 64, 64, 3)
+        refs = (refs / refs.max()).contiguous()
+        canvas, stride = (8, 8), 8
+        tile_left, tile_right = grid.WindowTile(0, 4, 0, 4), grid.WindowTile(0, 4, 4, 8)
+
+        def encode(encoder, tile=tile_left):
+            return encoder.encode_tile(tile, 0, canvas, stride, "cpu", torch.float32,
+                                       fingerprint=encoder.image_fingerprint())
+
+        clip = RefClip()
+        enc = vlm.PerWindowVLMEncoder(img, clip, backbone_family="generic", ref_images=refs, ref_window="auto")
+        out, meta = encode(enc)
+        self.assertEqual((tuple(out.shape), float(out[0, 0, 0])), ((1, 4, 3), 3.0))
+        self.assertEqual(len(clip.calls), 1)
+        self.assertEqual([tuple(c.shape) for c in clip.calls[0]], [(1, 32, 32, 3)] * 3)
+        self.assertTrue(torch.equal(clip.calls[0][0], img[:, :32, :32]))
+        self.assertTrue(torch.equal(clip.calls[0][1], refs[0:1, :32, :32]))
+        self.assertTrue(torch.equal(clip.calls[0][2], refs[1:2, :32, :32]))
+        encode(enc)
+        self.assertEqual(len(clip.calls), 1)  # cached by tile rect, source and reference content
+        encode(enc, tile_right)
+        self.assertEqual(len(clip.calls), 2)
+        self.assertTrue(torch.equal(clip.calls[1][1], refs[0:1, :32, 32:]))
+        self.assertTrue(torch.equal(clip.calls[1][2], refs[1:2, :32, 32:]))
+        refs[0, 0, 0, 0] += 1
+        encode(enc, tile_right)
+        self.assertEqual(len(clip.calls), 3)  # mutated reference content breaks the cache
+        self.assertEqual(len(enc.cache), 3)
+
+        small = torch.linspace(0, 1, 3 * 32 * 32).reshape(1, 32, 32, 3)
+        aligned = torch.linspace(0, 1, 64 * 64 * 3).reshape(1, 64, 64, 3)
+
+        def encode_with(ref, mode, max_side=1024):
+            clip = RefClip()
+            encoder = vlm.PerWindowVLMEncoder(img, clip, backbone_family="generic", vlm_max_side_px=max_side,
+                                              ref_images=ref, ref_window=mode)
+            encode(encoder)
+            return [image for image in clip.calls[0]]
+
+        # auto keeps a half-size reference whole, logs the decision once and caches by that decision.
+        clip = RefClip()
+        with self.assertLogs(vlm.log, "INFO") as logged:
+            encoder = vlm.PerWindowVLMEncoder(img, clip, backbone_family="generic", ref_images=small,
+                                              ref_window="auto")
+            encode(encoder)
+            encode(encoder)
+        self.assertEqual(sum("reference image batch" in line for line in logged.output), 1)
+        self.assertIn("Keeping whole", "\n".join(logged.output))
+        self.assertEqual([tuple(c.shape) for c in clip.calls[0]], [(1, 32, 32, 3), (1, 32, 32, 3)])
+        self.assertTrue(torch.equal(clip.calls[0][1], small))
+
+        # enable crops the same reference proportionally per window.
+        images = encode_with(small, "enable")
+        self.assertEqual([tuple(c.shape) for c in images], [(1, 32, 32, 3), (1, 16, 16, 3)])
+        self.assertTrue(torch.equal(images[1], small[:, :16, :16]))
+
+        # disable keeps a full-size reference whole; vlm_max_side_px still bounds the crop.
+        images = encode_with(aligned, "disable")
+        self.assertEqual([tuple(c.shape) for c in images], [(1, 32, 32, 3), (1, 64, 64, 3)])
+        self.assertTrue(torch.equal(images[1], aligned))
+        images = encode_with(aligned, "disable", max_side=32)
+        self.assertEqual([tuple(c.shape) for c in images], [(1, 32, 32, 3), (1, 32, 32, 3)])
+
+        with self.assertRaises(ValueError):
+            encode(vlm.PerWindowVLMEncoder(img, RefClip(), backbone_family="generic",
+                                           ref_images=torch.zeros(1, 8, 8)))
+
+    def test_reference_images_in_registered_encoders_and_single_image_tokenizer_fallback(self):
+        img = source_image(32, 32)
+        refs = torch.zeros(3, 32, 32, 3)
+        for index in range(3):
+            refs[index] = 0.25 * (index + 1)
+
+        class SingleClip:
+            def tokenize(self, prompt, *, images):
+                if len(images) != 1:
+                    raise ValueError("this tokenizer accepts one image")
+                return prompt, float(images[0].reshape(-1)[0])
+
+            def encode_from_tokens_scheduled(self, tokens):
+                return [[torch.full((1, 4, 3), tokens[1]), {}]]
+
+        # A tokenizer that only accepts one image still encodes the source crop alone.
+        enc = vlm.PerWindowVLMEncoder(img, SingleClip(), backbone_family="generic", ref_images=refs,
+                                      ref_window="disable")
+        out, _ = enc.encode_tile(grid.WindowTile(0, 4, 0, 4), 0, (4, 4), 8, "cpu", torch.float32)
+        self.assertEqual(float(out[0, 0, 0]), float(img[0, 0, 0, 0]))
+
+        seen = []
+        class QwenPlus:
+            def encode(self, clip, prompt, vae, image1=None, image2=None, image3=None):
+                seen.append((image1, image2, image3))
+                return ([[torch.full((1, 4, 3), 1.0), {}]],)
+
+        class QwenEdit:
+            def encode(self, clip, prompt, vae, image=None):
+                seen.append((image,))
+                return ([[torch.full((1, 4, 3), 1.0), {}]],)
+
+        tile = grid.WindowTile(0, 4, 0, 4)
+        enc = vlm.PerWindowVLMEncoder(img, SingleClip(), backbone_family="qwen_image_1x", vlm_encoder_mode="auto",
+                                      ref_images=refs, ref_window="auto")
+        with registry(TextEncodeQwenImageEditPlus=QwenPlus), self.assertLogs(vlm.log, "INFO") as messages:
+            for _ in range(2):
+                out, _ = enc.encode_tile(tile, 0, (4, 4), 8, "cpu", torch.float32)
+        self.assertEqual(float(out[0, 0, 0]), 1.0)
+        self.assertEqual(len(seen), 1)
+        self.assertTrue(torch.equal(seen[0][0], img))
+        self.assertTrue(torch.equal(seen[0][1], refs[0:1]))
+        self.assertTrue(torch.equal(seen[0][2], refs[1:2]))
+        self.assertEqual(sum("crop encoder takes 2" in line for line in messages.output), 1)
+
+        seen.clear()
+        enc2 = vlm.PerWindowVLMEncoder(img, SingleClip(), backbone_family="qwen_image_1x", vlm_encoder_mode="auto",
+                                       ref_images=refs, ref_window="auto")
+        with registry(TextEncodeQwenImageEdit=QwenEdit), self.assertLogs(vlm.log, "INFO") as messages:
+            enc2.encode_tile(tile, 0, (4, 4), 8, "cpu", torch.float32)
+        self.assertEqual(len(seen), 1)
+        self.assertEqual(len(seen[0]), 1)
+        self.assertIn("takes 0 reference image(s)", "\n".join(messages.output))
+
+        seen.clear()
+        class Grounded:
+            def encode(self, clip, prompt, *, image, grounding_px):
+                seen.append(image)
+                return ([[torch.full((1, 4, 3), 2.0), {}]],)
+
+        enc3 = vlm.PerWindowVLMEncoder(img, SingleClip(), backbone_family="krea2", vlm_encoder_mode="auto",
+                                       ref_images=refs, ref_window="disable")
+        with registry(Krea2EditGroundedEncode=Grounded), self.assertLogs(vlm.log, "INFO") as messages:
+            enc3.encode_tile(tile, 0, (4, 4), 8, "cpu", torch.float32)
+        self.assertEqual(len(seen), 1)
+        self.assertTrue(torch.equal(seen[0], img))
+        self.assertIn("reference images apply to latents only", "\n".join(messages.output))
+
 
 class WrapperContractTests(unittest.TestCase):
     def test_chained_wrapper_batched_tiles_cfg_metadata_and_timesteps(self):
@@ -1035,6 +1332,46 @@ class WrapperContractTests(unittest.TestCase):
                                     cwd=tmp, capture_output=True, text=True, timeout=120)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn("standalone CPU forward passed", result.stdout)
+
+    def test_patcher_wires_ref_inputs_splits_batched_ref_latent_and_logs_grid_info(self):
+        p = model("Krea2", 16, 8)
+        p.model.latent_format.process_in = Mock(side_effect=lambda z: z + 2)
+        source = torch.ones(1, 16, 1, 4, 8)
+        refs = torch.full((2, 16, 1, 4, 8), 7.0)
+        refs[1] = 9.0
+        run = patch_model(p, window_px=32, min_overlap_px=0, reference_latent={"samples": source},
+                          ref_latent={"samples": refs}, ref_window="enable")
+        self.assertEqual([arg.args for arg in p.model.latent_format.process_in.call_args_list],
+                         [(source,), (refs,)])
+        x = torch.zeros(1, 16, 1, 4, 8)
+        tiles = iter(grid.plan_window_grid(4, 8, run.config))
+
+        def forward(z, t, ref_latents, **kw):
+            tile = next(tiles)
+            self.assertEqual(len(ref_latents), 3)
+            for entry, value in zip(ref_latents, (3.0, 9.0, 11.0)):
+                self.assertEqual(tuple(entry.shape), tuple(z.shape))
+                self.assertTrue((entry == value).all())
+            return z
+
+        self.assertTrue(torch.equal(run(forward, args(x)), x))
+        self.assertIsNone(next(tiles, None))
+
+        ref_image = torch.zeros(1, 32, 64, 3)
+        patched = patch_model(model("Krea2", 16, 8), window_px=32, min_overlap_px=0,
+                              source_image=source_image(32, 64), clip=CropClip(), ref_image=ref_image,
+                              ref_window="disable")
+        self.assertIs(patched.vlm_encoder.ref_images, ref_image)
+        self.assertEqual((patched.vlm_encoder.ref_window, patched.config.ref_window, patched.slicer.ref_window),
+                         ("disable", "disable", "disable"))
+
+        ui = GridInfo.INPUT_TYPES()["optional"]
+        self.assertEqual(ui["ref_window"][0], ["auto", "enable", "disable"])
+        self.assertEqual((ui["ref_height_px"][1]["default"], ui["ref_width_px"][1]["default"]), (0, 0))
+        summary, even, odd = GridInfo().inspect_grid(4096, 4096, backbone_preset="flux2",
+                                                     ref_height_px=2048, ref_width_px=2048, ref_window="auto")
+        self.assertIn("Reference 2048 × 2048 px → kept whole in every window", summary)
+        self.assertEqual((even, odd), GridInfo().inspect_grid(4096, 4096, backbone_preset="flux2")[1:])
 
 
 if __name__ == "__main__":

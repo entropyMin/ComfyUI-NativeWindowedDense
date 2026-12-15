@@ -9,6 +9,9 @@ import torch
 
 
 WEIGHT_MODES = ("cosine", "tent", "gaussian", "uniform")
+REF_WINDOW_MODES = ("auto", "enable", "disable")
+REF_ASPECT_TOLERANCE = 0.02
+REF_SIZE_RATIOS = (0.75, 4.0 / 3.0)
 
 
 @dataclass(frozen=True)
@@ -38,6 +41,7 @@ class WindowedDenseConfig:
     patch_align_px: int = 16
     tile_batch_size: int = 1
     edge_eps: float = 0.0
+    ref_window: str = "auto"
 
     def __post_init__(self):
         if self.latent_stride_px < 1 or self.patch_align_px < 1 or self.patch_align_px % self.latent_stride_px:
@@ -49,6 +53,8 @@ class WindowedDenseConfig:
                 raise ValueError("Overlap must be patch-aligned and smaller than both window dimensions")
         if self.weight_mode not in WEIGHT_MODES:
             raise ValueError(f"Unknown weight mode {self.weight_mode!r}")
+        if self.ref_window not in REF_WINDOW_MODES:
+            raise ValueError(f"Unknown reference window mode {self.ref_window!r}")
         if self.tile_batch_size < 1 or not 0 <= self.edge_eps < 0.25:
             raise ValueError("Tile batch size must be positive and edge_eps must be in [0, 0.25)")
 
@@ -110,6 +116,45 @@ def plan_window_grid(height_lat, width_lat, config, *, step=0):
     rows = plan_axis_windows(height_lat, config.window_h_lat, config.min_overlap_lat, **options)
     cols = plan_axis_windows(width_lat, config.window_w_lat, config.min_overlap_lat, **options)
     return [WindowTile(y0, y1, x0, x1) for y0, y1 in rows for x0, x1 in cols]
+
+
+def reference_matches_aspect(ref_hw, canvas_hw):
+    """Whether stretching a reference onto the canvas keeps its proportions."""
+    rh, rw = ref_hw
+    h, w = canvas_hw
+    if min(rh, rw, h, w) < 1:
+        return False
+    return abs(rw * h - w * rh) <= REF_ASPECT_TOLERANCE * w * rh
+
+
+def reference_is_aligned(ref_hw, canvas_hw):
+    """Same aspect and comparable size: per-tile crops keep the reference's framing."""
+    rh, rw = ref_hw
+    h, w = canvas_hw
+    if not reference_matches_aspect(ref_hw, canvas_hw):
+        return False
+    return all(REF_SIZE_RATIOS[0] <= ratio <= REF_SIZE_RATIOS[1] for ratio in (rh / h, rw / w))
+
+
+def reference_decision(ref_hw, canvas_hw, mode):
+    """(windowed, reason) for one reference under a `ref_window` mode.
+
+    `auto` windows references that frame the canvas like the source image does,
+    `enable` windows every reference that can be stretched without distortion,
+    `disable` keeps every reference whole for every window.
+    """
+    if mode not in REF_WINDOW_MODES:
+        raise ValueError(f"Unknown reference window mode {mode!r}")
+    if mode == "disable":
+        return False, "ref_window=disable"
+    if not reference_matches_aspect(ref_hw, canvas_hw):
+        return False, "aspect ratio differs from the canvas by over 2%"
+    if mode == "enable":
+        return True, "ref_window=enable"
+    if reference_is_aligned(ref_hw, canvas_hw):
+        return True, "same aspect and comparable size"
+    low, high = (f"{ratio:.0%}" for ratio in REF_SIZE_RATIOS)
+    return False, f"size outside {low}-{high} of the canvas"
 
 
 def _axis_window_weight(start, end, total, *, mode, edge_eps, device):
@@ -174,7 +219,7 @@ def verify_grid_coverage(height_lat, width_lat, config, steps=8):
                 weight_mode=config.weight_mode, steps=rows, total_tile_calls=sum(r["tile_count"] for r in rows))
 
 
-def format_grid_summary(height_px, width_px, config, steps=8):
+def format_grid_summary(height_px, width_px, config, steps=8, reference_px=None):
     if min(height_px, width_px) <= 0:
         raise ValueError("Canvas dimensions must be positive")
     stride = config.latent_stride_px
@@ -199,4 +244,11 @@ def format_grid_summary(height_px, width_px, config, steps=8):
     lines.append(f"Coverage {min(r['min_coverage'] for r in rows)}–{max(r['max_coverage'] for r in rows)}, "
                  f"minimum weight sum {min(r['min_weight_sum'] for r in rows):.6g}, "
                  f"{report['total_tile_calls']} tiles over {steps} steps.")
+    if reference_px is not None and min(reference_px) > 0:
+        windowed, reason = reference_decision(tuple(reference_px), (h * stride, w * stride), config.ref_window)
+        report["reference_px"] = tuple(reference_px)
+        report["reference_windowed"] = windowed
+        outcome = "windowed per tile like the canvas" if windowed else "kept whole in every window"
+        suffix = f" [ref_window={config.ref_window}]" if config.ref_window == "auto" else ""
+        lines.append(f"Reference {reference_px[0]} × {reference_px[1]} px → {outcome} ({reason}){suffix}.")
     return "\n".join(lines), report

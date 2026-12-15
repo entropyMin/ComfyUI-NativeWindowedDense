@@ -109,9 +109,9 @@
     },
     {
       "id": 5,
-      "type": "VAEEncodeTiled",
+      "type": "VAEEncode",
       "pos": [440, 450],
-      "size": [240, 130],
+      "size": [210, 46],
       "flags": {},
       "order": 4,
       "mode": 0,
@@ -136,14 +136,8 @@
         }
       ],
       "properties": {
-        "Node name for S&R": "VAEEncodeTiled"
-      },
-      "widgets_values": [
-        512,
-        64,
-        64,
-        8
-      ]
+        "Node name for S&R": "VAEEncode"
+      }
     },
     {
       "id": 6,
@@ -304,6 +298,18 @@
           "type": "LATENT",
           "link": null,
           "shape": 7
+        },
+        {
+          "name": "ref_image",
+          "type": "IMAGE",
+          "link": null,
+          "shape": 7
+        },
+        {
+          "name": "ref_latent",
+          "type": "LATENT",
+          "link": null,
+          "shape": 7
         }
       ],
       "outputs": [
@@ -318,7 +324,7 @@
         "Node name for S&R": "NativeWindowedDensePatcher"
       },
       "widgets_values": [
-        "flux2_klein_9b",
+        "flux2",
         1536,
         64,
         false,
@@ -336,7 +342,8 @@
         false,
         1,
         0.0,
-        true
+        true,
+        "auto"
       ]
     },
     {
@@ -418,9 +425,9 @@
     },
     {
       "id": 13,
-      "type": "VAEDecodeTiled",
+      "type": "VAEDecode",
       "pos": [1630, 120],
-      "size": [240, 130],
+      "size": [210, 46],
       "flags": {},
       "order": 12,
       "mode": 0,
@@ -445,14 +452,8 @@
         }
       ],
       "properties": {
-        "Node name for S&R": "VAEDecodeTiled"
-      },
-      "widgets_values": [
-        512,
-        64,
-        64,
-        8
-      ]
+        "Node name for S&R": "VAEDecode"
+      }
     },
     {
       "id": 14,

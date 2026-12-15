@@ -109,9 +109,9 @@
     },
     {
       "id": 10,
-      "type": "VAEEncodeTiled",
+      "type": "VAEEncode",
       "pos": [440, 460],
-      "size": [240, 130],
+      "size": [210, 46],
       "flags": {},
       "order": 4,
       "mode": 0,
@@ -136,14 +136,8 @@
         }
       ],
       "properties": {
-        "Node name for S&R": "VAEEncodeTiled"
-      },
-      "widgets_values": [
-        512,
-        64,
-        64,
-        8
-      ]
+        "Node name for S&R": "VAEEncode"
+      }
     },
     {
       "id": 5,
@@ -296,6 +290,18 @@
           "type": "LATENT",
           "link": null,
           "shape": 7
+        },
+        {
+          "name": "ref_image",
+          "type": "IMAGE",
+          "link": null,
+          "shape": 7
+        },
+        {
+          "name": "ref_latent",
+          "type": "LATENT",
+          "link": null,
+          "shape": 7
         }
       ],
       "outputs": [
@@ -328,7 +334,8 @@
         false,
         1,
         0.0,
-        true
+        true,
+        "auto"
       ]
     },
     {
@@ -384,9 +391,9 @@
     },
     {
       "id": 8,
-      "type": "VAEDecodeTiled",
+      "type": "VAEDecode",
       "pos": [1590, 120],
-      "size": [240, 130],
+      "size": [210, 46],
       "flags": {},
       "order": 10,
       "mode": 0,
@@ -411,14 +418,8 @@
         }
       ],
       "properties": {
-        "Node name for S&R": "VAEDecodeTiled"
-      },
-      "widgets_values": [
-        512,
-        64,
-        64,
-        8
-      ]
+        "Node name for S&R": "VAEDecode"
+      }
     },
     {
       "id": 9,

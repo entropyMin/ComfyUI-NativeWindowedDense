@@ -2,7 +2,7 @@
 
 Sample one full-resolution latent with overlapping diffusion windows. The wrapper blends each window’s denoised prediction in FP32 and returns the original canvas shape and dtype. KSampler controls the schedule, noise and CFG. For flow models, all windows share the same `x_t` and sigma, so blending `x_t − sigma × v` gives the same result as blending velocities, up to FP32 rounding.
 
-在同一张高分辨率潜空间画布上分窗采样，以 FP32 加权合并每个窗口的去噪预测。采样步数、噪声和 CFG 仍由 KSampler 管理。支持 BCHW 图像和 BCTHW 视频，仅切分高、宽两个维度；内置多系列模型支持（FLUX.2-Klein 9B、FLUX 3、Qwen-Image 2.1 / 1.x、Krea2、FLUX.1、SD3/3.5、SDXL/SD1.5、Wan 等）。
+在同一张高分辨率潜空间画布上分窗采样，以 FP32 加权合并每个窗口的去噪预测。采样步数、噪声和 CFG 仍由 KSampler 管理。支持 BCHW 图像和 BCTHW 视频，仅切分高、宽两个维度；内置多系列模型支持（FLUX.2、FLUX 3、Qwen-Image 2.1 / 1.x、Krea2、FLUX.1、SD3/3.5、SDXL/SD1.5、Wan 等）。
 
 ## Installation · 安装
 
@@ -17,23 +17,32 @@ The installed path should end in `ComfyUI/custom_nodes/ComfyUI-NativeWindowedDen
 
 ## Example Workflows · 示例工作流
 
-Ready-to-import 24 GB VRAM tested 4K (`4096×4096`) workflows (using `VAEEncodeTiled` / `VAEDecodeTiled`):
+Ready-to-import workflows, one per backbone preset. Every example encodes and decodes with the plain **`VAEEncode` / `VAEDecode`** nodes (no tiled VAE by default). 每个模型预设各有一个示例，默认全部使用普通 `VAEEncode` / `VAEDecode`，不使用分块 VAE。
 
-- **FLUX.2-Klein 9B Base (FP8)**: [`examples/flux2_klein_9b_base_windowed_edit.json`](examples/flux2_klein_9b_base_windowed_edit.json) (peak ~8.42 GB VRAM on NVIDIA L4)
-- **Qwen-Image 2.1 Turbo (BF16)**: [`examples/qwen_image_2_1_turbo_bf16_windowed_edit.json`](examples/qwen_image_2_1_turbo_bf16_windowed_edit.json) (peak ~20.94 GB VRAM on NVIDIA L4 with `per_window_vlm=true`)
-- **Qwen-Image-Edit-2511 (`qwen_image_1x`)**: [`examples/qwen_image_edit_2511_windowed_edit.json`](examples/qwen_image_edit_2511_windowed_edit.json) (uses `TextEncodeQwenImageEditPlus` + `ReferenceLatent` + `ModelSamplingAuraFlow 3.1` + `CFGNorm 1.0`)
+- **FLUX.2-Klein 9B Base (FP8, `flux2`)**: [`examples/flux2_klein_9b_base_windowed_edit.json`](examples/flux2_klein_9b_base_windowed_edit.json) — 4K edit with `ReferenceLatent` ×2 (peak ~8.42 GB VRAM on NVIDIA L4, measured with tiled VAE)
+- **FLUX 3 (`flux3`)**: [`examples/flux3_windowed_edit.json`](examples/flux3_windowed_edit.json) — 4K edit, `CLIPLoader type=flux3` + `EmptyFlux2LatentImage` + `ReferenceLatent` ×2
+- **FLUX.1 Dev (`flux1`)**: [`examples/flux1_windowed_img2img.json`](examples/flux1_windowed_img2img.json) — 4K img2img (`DualCLIPLoader type=flux`, `ConditioningZeroOut` negative, denoise 0.7)
+- **Krea2 Turbo (`krea2`)**: [`examples/krea2_windowed_edit.json`](examples/krea2_windowed_edit.json) — 4K edit with `per_window_vlm=true` (source IMAGE + CLIP + `positive_prompt` on the patcher) and the source latent wired to `reference_latent`
+- **Qwen-Image 2.1 Turbo (BF16, `qwen_image_2_1`)**: [`examples/qwen_image_2_1_turbo_bf16_windowed_edit.json`](examples/qwen_image_2_1_turbo_bf16_windowed_edit.json) — 4K edit with `per_window_vlm=true` + `ReferenceLatent` ×2 (peak ~20.94 GB VRAM on NVIDIA L4, measured with tiled VAE)
+- **Qwen-Image-Edit-2511 (`qwen_image_1x`)**: [`examples/qwen_image_edit_2511_windowed_edit.json`](examples/qwen_image_edit_2511_windowed_edit.json) — `TextEncodeQwenImageEditPlus` + `ReferenceLatent` + `ModelSamplingAuraFlow 3.1` + `CFGNorm 1.0`
+- **SD3.5 Large (`sd3`)**: [`examples/sd3_windowed_img2img.json`](examples/sd3_windowed_img2img.json) — 4K img2img (`TripleCLIPLoader`, `ModelSamplingSD3 3.0`, denoise 0.6)
+- **SDXL (`sdxl_sd15`)**: [`examples/sdxl_windowed_img2img.json`](examples/sdxl_windowed_img2img.json) — `CheckpointLoaderSimple`, 1024 px windows, denoise 0.6
+- **Wan 2.1 T2V (`wan_5d`)**: [`examples/wan_5d_windowed_t2v.json`](examples/wan_5d_windowed_t2v.json) — 1280×720×81 BCTHW canvas, 1024 px windows, `SaveWEBM` @ 16 fps
+
+`auto` and `generic` are not separate files: open any example and switch **backbone_preset** (`auto` detects the family from the loaded model; `generic` takes the latent stride from the runtime tensor). Model file names are placeholders — point the loaders at your local files.
 
 ## Workflow · 接线
 
 1. Connect the loader’s **MODEL → Native Windowed Dense Patcher → KSampler.model**. Connect the usual positive and negative conditioning to KSampler. 加载器的 MODEL 经补丁节点接入采样器，正负条件照常连接。
-2. For Krea2 and Qwen edits, connect the source **IMAGE**, matching **CLIP**, and enter the edit instruction in **positive_prompt** on the patcher. Each distinct crop/prompt is encoded once (pre-warmed in one pass per uncached step to avoid CLIP/DiT ping-pong offloading on 24 GB GPUs) and cached on CPU. 单窗口也会使用局部视觉条件；在 Qwen-Image 2.1 4K 24 GB 显存下，`TextEncodeQwenImage21` 可保持 `resolution=1024` 且不接 `vae`，再用 `VAEEncodeTiled` + `ReferenceLatent` 传入原生 4K 潜变量。
-3. Optionally wire a VAE-encoded **LATENT** to **reference_latent**. Incoming ComfyUI `ref_latents` / `reference_latents` (and `Flux3` pre-encoded `ref_states`) are automatically sliced per tile; same-aspect references are resized once and sliced, references with over 2% aspect mismatch stay global, and FLUX.2 / FLUX 3 packed `2×2` references are resized in unpacked space. 可额外接入 VAE 编码的参考潜变量；宽高比差异超过 2% 时，各窗口共享完整参考。
-4. Connect **Native Windowed Dense Grid Info.summary** to a text preview to inspect window coordinates, tile counts, coverage, and minimum weight sum before sampling.
-5. For 4K+ canvases on 24 GB GPUs, use ComfyUI’s built-in **`VAEEncodeTiled`** and **`VAEDecodeTiled`** (`tile_size=512, overlap=64`).
+2. For Krea2 and Qwen edits, connect the source **IMAGE**, matching **CLIP**, and enter the edit instruction in **positive_prompt** on the patcher. Each distinct crop/prompt is encoded once (pre-warmed in one pass per uncached step to avoid CLIP/DiT ping-pong offloading on 24 GB GPUs) and cached on CPU. 单窗口也会使用局部视觉条件；在 Qwen-Image 2.1 4K 24 GB 显存下，`TextEncodeQwenImage21` 可保持 `resolution=1024` 且不接 `vae`，再用 `VAEEncode` + `ReferenceLatent` 传入原生 4K 潜变量。
+3. Optionally wire VAE-encoded **LATENT** references: **reference_latent** (the edit source, inserted or replaced in the conditioning) and **ref_latent** (extra references; a batch is split into one entry per image). Incoming ComfyUI `ref_latents` / `reference_latents` and `Flux3` pre-encoded `ref_states` are sliced per tile. **ref_window** decides references other than the wired source: `auto` (default) windows a reference only when its aspect ratio matches the canvas within 2% and both sides are 75%–133% of the canvas; `enable` windows any same-aspect reference regardless of size; `disable` keeps every reference whole in every window. Aspect mismatches over 2% are never stretched, and the wired source always follows the canvas when its aspect allows. FLUX.2 / FLUX 3 packed `2×2` references are resized in unpacked space. 可接入 `reference_latent`（源图参考）与 `ref_latent`（额外参考，batch 拆分为多张）；`ref_window=auto` 仅对宽高比一致且尺寸在画布 75%–133% 内的参考图按窗切分，`enable` 强制对宽高比一致的参考图分窗，`disable` 全部按整张共享。
+4. Optionally wire **ref_image** (IMAGE, one or more reference images) for per-window VLM encoding. Windowed references are cropped to the same tile region and passed alongside each source crop (`qwen_image_edit` fills `image2`/`image3`; `clip.tokenize` receives the whole list); whole references go entire into every window. The same `ref_window` decision applies and the reference batch is cached by content. 可选接入 `ref_image` 参考图，随每窗源图一起送入视觉编码，`ref_window` 决定是否随窗裁切。
+5. Connect **Native Windowed Dense Grid Info.summary** to a text preview to inspect window coordinates, tile counts, coverage, and minimum weight sum before sampling. Optional **ref_height_px / ref_width_px** plus **ref_window** preview whether a reference will be windowed or kept whole. 可选用参考图尺寸预览参考图分窗判定。
+6. All examples use the plain **`VAEEncode` / `VAEDecode`** nodes. Only if the VAE pass runs out of VRAM on 4K+ canvases, swap them for ComfyUI’s optional **`VAEEncodeTiled`** / **`VAEDecodeTiled`** (`tile_size=512, overlap=64`); the patcher is unaffected. 示例默认不分块 VAE 编解码；仅在显存不足时才自行替换为分块节点。
 
 | Preset · 模型 | Latent geometry · 空间格式 | Conditioning · 条件连接 |
 | --- | --- | --- |
-| `flux2_klein_9b`, `flux3_klein` | FLUX.2 Klein 9B / FLUX 3 Image Klein, BCHW, 128ch, 16×, packed 2×2 | Sampler text + optional latent reference · 文本条件及可选潜变量参考 |
+| `flux2`, `flux3` | FLUX.2 / FLUX 3 families, BCHW, 128ch, 16×, packed 2×2 | Sampler text + optional latent reference · 文本条件及可选潜变量参考 |
 | `flux1` | FLUX.1 Dev/Schnell/Kontext, Chroma, Z-Image, HiDream 16ch, BCHW, 8× | Sampler text · 使用采样器文本条件 |
 | `krea2` | BCTHW, 16ch, T=1, 8× | IMAGE + CLIP, registered Krea2 grounded encoder with 1024 px grounding · 按窗口视觉定位 |
 | `qwen_image_2_1` | Qwen-Image 2.1 / Edit, 4D or 5D, 64ch/16× or 16ch/8× | IMAGE + CLIP, native Qwen 2.1 `keep_vision`/`image_slots` · 禁用前缀缓存，避免跨窗口复用冲突 |
@@ -54,6 +63,8 @@ Ready-to-import 24 GB VRAM tested 4K (`4096×4096`) workflows (using `VAEEncodeT
 | `latent_stride_px=0`, `patch_align_px=0` | 0 uses auto-detection from `latent_format` / `diffusion_model`. |
 | `rope_patch="disable"` | Disabled by default (Pure-HR local-window RoPE). Set `auto` or `enable` for global canvas RoPE offsets (`rope_options` / `tile_rope`). |
 | `tile_batch_size=1`, `enabled=True` | Group compatible windows to trade memory for fewer calls. Disable patcher to pass straight through. |
+| `reference_latent`, `ref_latent` | Optional LATENT references. `reference_latent` is the edit source and replaces a matching incoming source entry; `ref_latent` adds extra references (a batch is split into B=1 entries). Both pass through `latent_format.process_in` and are sliced per tile. 参考潜变量；`ref_latent` 的 batch 会拆分为多张参考图。 |
+| `ref_image`, `ref_window="auto"` | Optional reference IMAGE batch for VLM encoding and reference windowing. `auto` windows same-aspect references sized 75%–133% of the canvas, `enable` windows every same-aspect reference, `disable` keeps all whole in every window. `ref_window` is appended last so saved workflows keep their widget order. 参考图分窗模式：`auto` 按尺寸与比例自动判断，`enable` 强制分窗，`disable` 强制整张共享。 |
 
 ## Tests · CPU 单元测试
 
