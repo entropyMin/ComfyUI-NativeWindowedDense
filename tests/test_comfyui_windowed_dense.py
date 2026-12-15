@@ -188,6 +188,8 @@ class GridTests(unittest.TestCase):
             ("krea2_windowed_multi_reference_edit.json", "krea2"),
             ("qwen_image_2_1_turbo_bf16_windowed_edit.json", "qwen_image_2_1"),
             ("qwen_image_2_1_turbo_bf16_windowed_multi_reference_edit.json", "qwen_image_2_1"),
+            ("qwen_image_2_1_bf16_windowed_edit.json", "qwen_image_2_1"),
+            ("qwen_image_2_1_bf16_windowed_multi_reference_edit.json", "qwen_image_2_1"),
             ("qwen_image_edit_2511_windowed_edit.json", "qwen_image_1x"),
             ("qwen_image_edit_2511_windowed_multi_reference_edit.json", "qwen_image_1x"),
             ("sd3_windowed_img2img.json", "sd3"),
@@ -199,6 +201,7 @@ class GridTests(unittest.TestCase):
             "flux3_windowed_multi_reference_edit.json",
             "krea2_windowed_multi_reference_edit.json",
             "qwen_image_2_1_turbo_bf16_windowed_multi_reference_edit.json",
+            "qwen_image_2_1_bf16_windowed_multi_reference_edit.json",
             "qwen_image_edit_2511_windowed_multi_reference_edit.json",
         }
         # Every concrete backbone family ships an example; auto/generic reuse them with another preset.
@@ -232,29 +235,69 @@ class GridTests(unittest.TestCase):
                 self.assertEqual([o["name"] for o in patcher["outputs"]],
                                  ["MODEL", "positive", "negative", "latent_image"])
                 self.assertEqual([i["name"] for i in patcher["inputs"]][-3:], ["positive", "negative", "latent_image"])
-                samplers = [n for n in data["nodes"] if n["type"] == "KSampler"]
-                self.assertEqual(len(samplers), 1)
-                for slot, name in enumerate(("model", "positive", "negative", "latent_image")):
-                    lid = samplers[0]["inputs"][slot]["link"]
-                    self.assertEqual(samplers[0]["inputs"][slot]["name"], name)
-                    self.assertEqual([(l[1], l[2]) for l in data["links"] if l[0] == lid], [(patcher["id"], slot)])
+                manual_sigmas = [n for n in data["nodes"] if n["type"] == "ManualSigmas"]
+                if manual_sigmas:
+                    # Qwen-Image 2.1 Turbo follows the official 8-step schedule pipeline.
+                    self.assertEqual(len(manual_sigmas), 1)
+                    self.assertEqual(manual_sigmas[0]["widgets_values"],
+                                     ["1.0, 0.978453, 0.95418, 0.926626, 0.89508, 0.845148, 0.704534, 0.414568, 0"])
+                    self.assertEqual(sum(n["type"] == "KSampler" for n in data["nodes"]), 0)
+                    guider, = [n for n in data["nodes"] if n["type"] == "CFGGuider"]
+                    self.assertEqual(guider["widgets_values"], [1.0])
+                    custom, = [n for n in data["nodes"] if n["type"] == "SamplerCustomAdvanced"]
+                    for slot in (0, 1, 2):
+                        lid = guider["inputs"][slot]["link"]
+                        self.assertEqual([(l[1], l[2]) for l in data["links"] if l[0] == lid],
+                                         [(patcher["id"], slot)])
+                    lid = custom["inputs"][4]["link"]
+                    self.assertEqual([(l[1], l[2]) for l in data["links"] if l[0] == lid],
+                                     [(patcher["id"], 3)])
+                    for slot in (0, 1, 2, 3):
+                        self.assertIsNotNone(custom["inputs"][slot]["link"])
+                    select, = [n for n in data["nodes"] if n["type"] == "KSamplerSelect"]
+                    self.assertEqual(select["widgets_values"], ["euler"])
+                else:
+                    samplers = [n for n in data["nodes"] if n["type"] == "KSampler"]
+                    self.assertEqual(len(samplers), 1)
+                    if fname.startswith("qwen_image_2_1"):
+                        # Official non-Turbo edit template: 25 steps, cfg 1, euler, simple.
+                        self.assertEqual(samplers[0]["widgets_values"][2:],
+                                         [25, 1.0, "euler", "simple", 1.0])
+                    for slot, name in enumerate(("model", "positive", "negative", "latent_image")):
+                        lid = samplers[0]["inputs"][slot]["link"]
+                        self.assertEqual(samplers[0]["inputs"][slot]["name"], name)
+                        self.assertEqual([(l[1], l[2]) for l in data["links"] if l[0] == lid],
+                                         [(patcher["id"], slot)])
                 if fname != "wan_5d_windowed_t2v.json":
-                    # Image/video examples output at the source latent size: the canvas is VAEEncode(LoadImage),
-                    # never a fixed empty latent.
+                    # Edit/img2img examples output at the source latent size, never a fixed empty canvas.
                     self.assertFalse(types & {"EmptyLatentImage", "EmptyFlux2LatentImage", "EmptySD3LatentImage",
                                               "EmptyHunyuanLatentVideo"}, types)
                     canvas_link = next(i["link"] for i in patcher["inputs"] if i["name"] == "latent_image")
                     canvas = next(l for l in data["links"] if l[0] == canvas_link)
                     encoder = by_id[canvas[1]]
-                    self.assertEqual(encoder["type"], "VAEEncode")
-                    pixels = next(i["link"] for i in encoder["inputs"] if i["name"] == "pixels")
-                    self.assertEqual(by_id[next(l[1] for l in data["links"] if l[0] == pixels)]["type"], "LoadImage")
+                    if fname.startswith("qwen_image_2_1"):
+                        # Official edit template: VAE connected, resolution=0, node latent as the canvas.
+                        self.assertEqual(encoder["type"], "TextEncodeQwenImage21")
+                        self.assertEqual(encoder["widgets_values"][2], 0)
+                        self.assertIsNotNone(encoder["inputs"][1]["link"])
+                    else:
+                        self.assertEqual(encoder["type"], "VAEEncode")
+                        pixels = next(i["link"] for i in encoder["inputs"] if i["name"] == "pixels")
+                        self.assertEqual(by_id[next(l[1] for l in data["links"] if l[0] == pixels)]["type"], "LoadImage")
                 if fname in multi_reference:
                     self.assertGreaterEqual(sum(n["type"] == "LoadImage" for n in data["nodes"]), 2)
-                    self.assertGreaterEqual(sum(n["type"] == "VAEEncode" for n in data["nodes"]), 2)
+                    if not fname.startswith("qwen_image_2_1"):
+                        self.assertGreaterEqual(sum(n["type"] == "VAEEncode" for n in data["nodes"]), 2)
                     handled = sum(n["type"] == "ReferenceLatent" for n in data["nodes"])
                     handled += sum(1 for i in patcher["inputs"]
                                    if i["name"] in ("reference_latent", "ref_latent", "ref_image") and i["link"] is not None)
+                    for node in data["nodes"]:
+                        if node["type"] == "TextEncodeQwenImage21":
+                            handled += sum(1 for i in node["inputs"]
+                                           if i["name"] == "images.image_2" and i["link"] is not None)
+                        if node["type"] == "TextEncodeQwenImageEditPlus":
+                            handled += sum(1 for i in node["inputs"]
+                                           if i["name"] == "image2" and i["link"] is not None)
                     self.assertGreaterEqual(handled, 2)
 
     def test_rectangular_window_gaussian_uniform_and_preview(self):
