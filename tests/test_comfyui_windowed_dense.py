@@ -180,15 +180,27 @@ class GridTests(unittest.TestCase):
                    if (f[0] if not isinstance(f[0], list) else "CHOICE") not in conn_types]
         examples = (
             ("flux2_klein_9b_base_windowed_edit.json", "flux2"),
+            ("flux2_klein_9b_base_windowed_multi_reference_edit.json", "flux2"),
             ("flux3_windowed_edit.json", "flux3"),
+            ("flux3_windowed_multi_reference_edit.json", "flux3"),
             ("flux1_windowed_img2img.json", "flux1"),
             ("krea2_windowed_edit.json", "krea2"),
+            ("krea2_windowed_multi_reference_edit.json", "krea2"),
             ("qwen_image_2_1_turbo_bf16_windowed_edit.json", "qwen_image_2_1"),
+            ("qwen_image_2_1_turbo_bf16_windowed_multi_reference_edit.json", "qwen_image_2_1"),
             ("qwen_image_edit_2511_windowed_edit.json", "qwen_image_1x"),
+            ("qwen_image_edit_2511_windowed_multi_reference_edit.json", "qwen_image_1x"),
             ("sd3_windowed_img2img.json", "sd3"),
             ("sdxl_windowed_img2img.json", "sdxl_sd15"),
             ("wan_5d_windowed_t2v.json", "wan_5d"),
         )
+        multi_reference = {
+            "flux2_klein_9b_base_windowed_multi_reference_edit.json",
+            "flux3_windowed_multi_reference_edit.json",
+            "krea2_windowed_multi_reference_edit.json",
+            "qwen_image_2_1_turbo_bf16_windowed_multi_reference_edit.json",
+            "qwen_image_edit_2511_windowed_multi_reference_edit.json",
+        }
         # Every concrete backbone family ships an example; auto/generic reuse them with another preset.
         self.assertEqual({preset for _, preset in examples},
                          set(backbones.BACKBONE_PRESETS) - {"auto", "generic"})
@@ -226,6 +238,24 @@ class GridTests(unittest.TestCase):
                     lid = samplers[0]["inputs"][slot]["link"]
                     self.assertEqual(samplers[0]["inputs"][slot]["name"], name)
                     self.assertEqual([(l[1], l[2]) for l in data["links"] if l[0] == lid], [(patcher["id"], slot)])
+                if fname != "wan_5d_windowed_t2v.json":
+                    # Image/video examples output at the source latent size: the canvas is VAEEncode(LoadImage),
+                    # never a fixed empty latent.
+                    self.assertFalse(types & {"EmptyLatentImage", "EmptyFlux2LatentImage", "EmptySD3LatentImage",
+                                              "EmptyHunyuanLatentVideo"}, types)
+                    canvas_link = next(i["link"] for i in patcher["inputs"] if i["name"] == "latent_image")
+                    canvas = next(l for l in data["links"] if l[0] == canvas_link)
+                    encoder = by_id[canvas[1]]
+                    self.assertEqual(encoder["type"], "VAEEncode")
+                    pixels = next(i["link"] for i in encoder["inputs"] if i["name"] == "pixels")
+                    self.assertEqual(by_id[next(l[1] for l in data["links"] if l[0] == pixels)]["type"], "LoadImage")
+                if fname in multi_reference:
+                    self.assertGreaterEqual(sum(n["type"] == "LoadImage" for n in data["nodes"]), 2)
+                    self.assertGreaterEqual(sum(n["type"] == "VAEEncode" for n in data["nodes"]), 2)
+                    handled = sum(n["type"] == "ReferenceLatent" for n in data["nodes"])
+                    handled += sum(1 for i in patcher["inputs"]
+                                   if i["name"] in ("reference_latent", "ref_latent", "ref_image") and i["link"] is not None)
+                    self.assertGreaterEqual(handled, 2)
 
     def test_rectangular_window_gaussian_uniform_and_preview(self):
         common = dict(window_px=64, window_height_px=32, min_overlap_px=16, shift_odd_steps=True)

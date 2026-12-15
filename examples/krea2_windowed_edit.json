@@ -1,5 +1,5 @@
 {
-  "last_node_id": 13,
+  "last_node_id": 12,
   "last_link_id": 19,
   "nodes": [
     {
@@ -99,6 +99,7 @@
           "links": null
         }
       ],
+      "title": "Source Image",
       "properties": {
         "Node name for S&R": "LoadImage"
       },
@@ -131,7 +132,7 @@
         {
           "name": "LATENT",
           "type": "LATENT",
-          "links": [4],
+          "links": [4, 12],
           "slot_index": 0
         }
       ],
@@ -235,7 +236,7 @@
       "pos": [440, -400],
       "size": [380, 500],
       "flags": {},
-      "order": 9,
+      "order": 8,
       "mode": 0,
       "inputs": [
         {
@@ -346,37 +347,11 @@
     },
     {
       "id": 10,
-      "type": "EmptyLatentImage",
-      "pos": [900, 520],
-      "size": [280, 106],
-      "flags": {},
-      "order": 8,
-      "mode": 0,
-      "inputs": [],
-      "outputs": [
-        {
-          "name": "LATENT",
-          "type": "LATENT",
-          "links": [12],
-          "slot_index": 0
-        }
-      ],
-      "properties": {
-        "Node name for S&R": "EmptyLatentImage"
-      },
-      "widgets_values": [
-        4096,
-        4096,
-        1
-      ]
-    },
-    {
-      "id": 11,
       "type": "KSampler",
       "pos": [1260, 120],
       "size": [320, 262],
       "flags": {},
-      "order": 10,
+      "order": 9,
       "mode": 0,
       "inputs": [
         {
@@ -422,12 +397,12 @@
       ]
     },
     {
-      "id": 12,
+      "id": 11,
       "type": "VAEDecode",
       "pos": [1630, 120],
       "size": [210, 46],
       "flags": {},
-      "order": 11,
+      "order": 10,
       "mode": 0,
       "inputs": [
         {
@@ -454,12 +429,12 @@
       }
     },
     {
-      "id": 13,
+      "id": 12,
       "type": "SaveImage",
       "pos": [1890, 120],
       "size": [360, 360],
       "flags": {},
-      "order": 12,
+      "order": 11,
       "mode": 0,
       "inputs": [
         {
@@ -489,14 +464,14 @@
     [9, 6, 0, 8, 0, "CONDITIONING"],
     [10, 7, 0, 9, 6, "CONDITIONING"],
     [11, 8, 0, 9, 7, "CONDITIONING"],
-    [12, 10, 0, 9, 8, "LATENT"],
-    [13, 9, 0, 11, 0, "MODEL"],
-    [14, 9, 1, 11, 1, "CONDITIONING"],
-    [15, 9, 2, 11, 2, "CONDITIONING"],
-    [16, 9, 3, 11, 3, "LATENT"],
-    [17, 11, 0, 12, 0, "LATENT"],
-    [18, 3, 0, 12, 1, "VAE"],
-    [19, 12, 0, 13, 0, "IMAGE"]
+    [12, 5, 0, 9, 8, "LATENT"],
+    [13, 9, 0, 10, 0, "MODEL"],
+    [14, 9, 1, 10, 1, "CONDITIONING"],
+    [15, 9, 2, 10, 2, "CONDITIONING"],
+    [16, 9, 3, 10, 3, "LATENT"],
+    [17, 10, 0, 11, 0, "LATENT"],
+    [18, 3, 0, 11, 1, "VAE"],
+    [19, 11, 0, 12, 0, "IMAGE"]
   ],
   "groups": [],
   "config": {},
